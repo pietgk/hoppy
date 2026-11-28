@@ -1,0 +1,24 @@
+# Glossary (v4)
+
+| Term              | Meaning                                                                                                                 |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Intake item       | A raw item arriving from an outside source.                                                                             |
+| Intake source     | A pluggable origin of intake items: Gmail labels, LinkedIn, remote job sites, or Tabby open tabs.                       |
+| Intake handler    | The component that receives intake items, tracks their intake status, removes duplicates, and does the intake dispatch. |
+| Intake dispatch   | Routing an intake item to the duty bot that owns it.                                                                    |
+| Intake status     | Where an intake item stands in being handled, e.g. new, routed, handled, needs-you.                                     |
+| Board card        | An item on the Hoppy board that stands for an intake item or a piece of work.                                           |
+| Board column      | The column a board card sits in, showing its current state on the board.                                                |
+| Ledger            | The apply tracker's record of job applications and their states (owned by applylin, outside Hoppy).                     |
+| Duty bot          | An agent that does the work for a dispatched intake item. Named duty bots below.                                        |
+| applylin          | Duty bot for job applications; keeps the Ledger.                                                                        |
+| Research bot      | Duty bot for company and role deep-dives.                                                                               |
+| Calendar bot      | Duty bot for interview invites, reschedules and holds (a role for now).                                                 |
+| Future duty bot   | Placeholder for duty bots not named yet; each is added with one intake dispatch rule.                                   |
+| Human-in-the-loop | The step in the UI where the user selects or approves work.                                                             |
+| Hoppy core        | The MCP server that owns state, logic, and SQLite persistence.                                                          |
+| Hoppy intake      | The MCP server that owns the pluggable intake sources.                                                                  |
+| FirstMate         | The separate developer-lane bot, not part of Hoppy.                                                                     |
+| Tabby             | The bot that tracks open tabs and work in progress and feeds Tabby intake items into Hoppy intake.                      |
+
+Code uses these names. A new term is added here in the same pull request that introduces it. See [DEVELOPMENT.md](../DEVELOPMENT.md).

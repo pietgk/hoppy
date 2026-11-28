@@ -1,0 +1,45 @@
+# Hoppy
+
+![Hoppy the kangaroo](docs/mascot.svg)
+
+Hoppy is one intake inbox. Intake items arrive from pluggable intake sources. The intake handler dedupes them, tracks intake status, and (later) dispatches them to duty bots. The Hoppy board is the main view: the user handles only what needs them.
+
+FirstMate is a separate developer-lane bot and is not part of Hoppy.
+
+This repository is the public skeleton: two MCP servers, shared glossary types, an Effect UI board, and the checks around them. The [v1 milestone](docs/milestones.md) is the initial target and is not implemented yet. The Gmail source is a stub and returns no items.
+
+## Layout
+
+| Package         | What it owns                                             |
+| --------------- | -------------------------------------------------------- |
+| `@hoppy/shared` | Glossary types                                           |
+| `@hoppy/core`   | Hoppy core MCP server and `core.db`                      |
+| `@hoppy/intake` | Hoppy intake MCP server, `IntakeSource`, and `intake.db` |
+| `@hoppy/ui`     | Effect UI board (Digest and Pipeline are placeholders)   |
+
+The UI talks only to Hoppy core. See [docs/architecture.md](docs/architecture.md) and [docs/glossary.md](docs/glossary.md).
+
+## Develop
+
+Requires Node.js 22.19 or newer.
+
+```bash
+pnpm install
+pnpm check
+```
+
+`pnpm check` runs the formatter check, the typecheck, property tests, and a smoke test that boots both MCP servers. Copy `.env.example` to `.env` if you want file-backed databases; the default is `:memory:`.
+
+```bash
+node packages/core/dist/main.js
+node packages/intake/dist/main.js
+pnpm --filter @hoppy/ui dev
+```
+
+The dev page shows the board. Live board data is read by `CoreBoardClient` over MCP, which the smoke test exercises from Node. The page does not call a server yet.
+
+The board mockup, with its placeholder cards, is [docs/mockups/hoppy-kanban-mockup.html](docs/mockups/hoppy-kanban-mockup.html).
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

@@ -1,0 +1,36 @@
+{
+  "name": "@hoppy/intake",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./dedupe": {
+      "source": "./src/dedupe.ts",
+      "types": "./dist/dedupe.d.ts",
+      "import": "./dist/dedupe.js"
+    },
+    "./sources": {
+      "source": "./src/intake-source.ts",
+      "types": "./dist/intake-source.d.ts",
+      "import": "./dist/intake-source.js"
+    }
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/sql-sqlite-node": "catalog:",
+    "@hoppy/shared": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "^22.18.0",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
