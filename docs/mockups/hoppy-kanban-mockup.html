@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hoppy · intake pipeline mockups v2</title>
+<style>
+:root{--bg:#0f1220;--panel:#171b2e;--card:#1f2440;--line:#2c3358;--txt:#e8eaf6;--mut:#9aa3c7;
+--gm:#ea4335;--li:#0a66c2;--js:#10b981;--need:#f43f5e;--reply:#f59e0b;--fyi:#38bdf8;--done:#64748b;--noise:#475569;--acc:#8b5cf6}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(1200px 600px at 10% -10%,#2a1f5c 0,transparent 60%),var(--bg);color:var(--txt)}
+header{padding:22px 28px 8px}h1{margin:0;font-size:22px}header p{margin:4px 0 0;color:var(--mut)}
+.badge{display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;background:#33285e;color:#cbb8ff;margin-left:8px;vertical-align:middle}
+nav{display:flex;gap:8px;padding:14px 28px;position:sticky;top:0;background:rgba(15,18,32,.85);backdrop-filter:blur(8px);z-index:5;border-bottom:1px solid var(--line)}
+nav button{background:var(--panel);color:var(--txt);border:1px solid var(--line);padding:9px 16px;border-radius:10px;cursor:pointer;font-weight:600}
+nav button.on{background:linear-gradient(135deg,#6d28d9,#2563eb);border-color:transparent}
+nav .sp{flex:1}nav label{color:var(--mut);font-size:12px;align-self:center}
+main{padding:22px 28px 60px}.view{display:none}.view.on{display:block}
+.grid{display:grid;gap:16px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+h2{font-size:16px;margin:0 0 12px}h3{font-size:13px;margin:0 0 10px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em}
+.src{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;color:#fff}
+.src.gm{background:var(--gm)}.src.li{background:var(--li)}.src.js{background:var(--js)}
+.tag{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid;white-space:nowrap}
+.t-need{color:var(--need);border-color:var(--need)}.t-reply{color:var(--reply);border-color:var(--reply)}.t-fyi{color:var(--fyi);border-color:var(--fyi)}.t-done{color:#a3b0c6;border-color:var(--done)}.t-noise{color:#8794ab;border-color:var(--noise)}
+.bot{font-size:11px;color:#cbb8ff;background:#2a2350;padding:2px 7px;border-radius:6px}
+.item{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:7px}
+.item .top{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.item .ttl{font-weight:650}.item .meta{color:var(--mut);font-size:12px}
+.acts{display:flex;gap:6px;flex-wrap:wrap}.btn{border:0;border-radius:8px;padding:6px 11px;font-weight:600;cursor:pointer;font-size:12px}
+.b-pri{background:#22c55e;color:#062}.b-sec{background:#2c3358;color:var(--txt)}.b-warn{background:#f43f5e;color:#fff}
+.score{margin-left:auto;font-weight:700;font-size:12px;background:#0b3b2a;color:#4ade80;padding:2px 7px;border-radius:6px}
+/* digest */
+.dg{grid-template-columns:2fr 1fr}.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}.kpi b{font-size:24px;display:block}.kpi span{color:var(--mut);font-size:12px}
+.sect{margin-bottom:18px}.list{display:grid;gap:10px}
+.timeline div{padding:6px 0 6px 14px;border-left:2px solid var(--line);color:var(--mut);font-size:12.5px}.timeline b{color:var(--txt)}
+/* flow */
+.flow{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;align-items:start}
+.stage{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;position:relative}
+.stage:not(:last-child)::after{content:"➜";position:absolute;right:-14px;top:18px;color:#7c6cf0;font-size:18px}
+.stage h2{display:flex;align-items:center;gap:8px}.num{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#6d28d9,#2563eb);font-size:12px}
+.pill{display:flex;justify-content:space-between;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin-bottom:8px}
+.pill small{color:var(--mut)}.cnt{font-weight:800}
+.steps{display:flex;flex-direction:column;gap:6px}.steps div{background:var(--card);border-radius:8px;padding:7px 10px;font-size:12.5px;border-left:3px solid var(--acc)}
+.lane{margin-top:16px;border:1px dashed #6b5bd6;border-radius:14px;padding:12px 14px;color:var(--mut);display:flex;gap:10px;align-items:center}
+.ledger{margin-top:16px}table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}th{color:var(--mut);font-weight:600}
+/* kanban */
+.kb{display:grid;grid-template-columns:repeat(5,minmax(200px,1fr));gap:12px;overflow-x:auto}
+.col{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;min-height:420px}
+.col h3{display:flex;justify-content:space-between}.col .list{gap:8px}
+.col.need{border-top:3px solid var(--need)}.col.reply{border-top:3px solid var(--reply)}.col.work{border-top:3px solid var(--acc)}.col.fyi{border-top:3px solid var(--fyi)}.col.done{border-top:3px solid var(--done)}
+.note{margin-top:18px;color:var(--mut);font-size:12.5px}
+.q{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:22px}.q .panel p{color:var(--mut);margin:6px 0 0;font-size:12.5px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#22c55e;color:#062;padding:8px 14px;border-radius:10px;font-weight:700;opacity:0;transition:.25s}
+.toast.on{opacity:1}
+@media(max-width:900px){.dg,.flow,.q{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,1fr)}.stage::after{display:none}}
+.roo{width:46px;height:46px;flex:none;filter:drop-shadow(0 4px 10px rgba(246,178,107,.25));}
+.brand{display:flex;gap:14px;align-items:center}.mini{width:22px;height:22px;vertical-align:-6px;animation:none;filter:none}
+nav button.main{font-size:15px;padding:10px 20px;box-shadow:0 0 0 2px #f6b26b inset}nav button .star{font-size:10px;background:#f6b26b;color:#3a2108;border-radius:6px;padding:1px 6px;margin-left:6px}
+.hero{display:flex;align-items:center;gap:12px;margin:0 0 14px;padding:12px 16px;border-radius:14px;background:linear-gradient(90deg,rgba(246,178,107,.14),rgba(139,92,246,.10));border:1px solid #4a3d7a}
+.hero b{font-size:16px}.hero span{color:var(--mut);font-size:12.5px}
+</style></head><body>
+<header><div class="brand"><svg class="roo" viewBox="0 0 64 64" aria-label="Hoppy the kangaroo"><defs><linearGradient id="rg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6b26b"/><stop offset="1" stop-color="#c8742a"/></linearGradient></defs><circle cx="32" cy="32" r="31" fill="#2a2350" stroke="#f6b26b" stroke-opacity=".45" stroke-width="1.5"/><path d="M38 9 L37 3 L40 8 L42 3 L42 10 Q47 13 48 17 Q46 19 42 18 Q40 21 40 24 Q44 26 45 29 L43 30 Q41 28 39 28 Q42 34 40 41 Q37 46 38 50 L46 55 L46 57 L34 57 Q31 53 30 49 Q22 52 8 58 Q18 50 25 44 Q27 34 31 27 Q34 20 36 15 Q35 11 38 9 Z" fill="url(#rg)" stroke="#fde7cf" stroke-width="1" stroke-linejoin="round"/><circle cx="42.5" cy="13.5" r="1.1" fill="#1a1530"/><line x1="10" y1="57.5" x2="50" y2="57.5" stroke="#f6b26b" stroke-opacity=".5" stroke-width="1.2" stroke-linecap="round"/></svg><div><h1>Hoppy <span class="badge">mockups · v2 · example data</span></h1>
+<p>Hoppy hops every intake from Gmail, LinkedIn and job sites to the right bot, and hands you only what needs you.</p></div></div></header>
+<nav><button class="on main" data-v="kanban">🦘 Hoppy board<span class="star">MAIN</span></button><button data-v="digest">Digest</button><button data-v="flow">Pipeline flow</button><span class="sp"></span><label>All data is placeholder</label></nav>
+<main>
+<!-- A DIGEST -->
+<section class="view" id="digest">
+<div class="kpis"><div class="kpi"><b style="color:var(--need)">3</b><span>Needs you</span></div><div class="kpi"><b style="color:var(--reply)">2</b><span>Replies to send</span></div><div class="kpi"><b style="color:var(--acc)">5</b><span>Bots working</span></div><div class="kpi"><b style="color:#a3b0c6">41</b><span>Handled since yesterday</span></div></div>
+<div class="grid dg"><div>
+<div class="sect panel"><h2>🔔 Hoppy needs you · pick jobs to apply</h2><div class="list" id="dgNeed"></div></div>
+<div class="sect panel"><h2>✍️ Replies ready to send</h2><div class="list" id="dgReply"></div></div>
+</div><div>
+<div class="sect panel"><h2>📈 Application changes</h2><div class="timeline">
+<div><b>Example Co A</b> · Screening → Interview</div><div><b>Example Co B</b> · Applied → Rejected</div><div><b>Example Co C</b> · Shortlisted → Applied</div></div></div>
+<div class="sect panel"><h2>✅ Handled quietly</h2><div class="timeline"><div><b>28</b> job alerts deduped into 6 jobs</div><div><b>9</b> newsletters archived as Noise</div><div><b>4</b> FYI updates logged</div></div></div>
+<div class="sect panel"><h2>🧑‍💻 Firstmate lane (outside Hoppy)</h2><div class="meta" style="color:var(--mut)">Separate. 1 dev item forwarded, not part of this digest.</div></div>
+</div></div></section>
+
+<!-- B FLOW -->
+<section class="view" id="flow">
+<div class="flow">
+<div class="stage"><h2><span class="num">1</span>Intakes</h2>
+<div class="pill"><span><span class="src gm">Gmail</span> <small>mail, alerts</small></span><span class="cnt">31</span></div>
+<div class="pill"><span><span class="src li">LinkedIn</span> <small>search, alerts</small></span><span class="cnt">12</span></div>
+<div class="pill"><span><span class="src js">Job sites</span> <small>boards, careers</small></span><span class="cnt">9</span></div></div>
+<div class="stage"><h2><span class="num">2</span>🦘 Hoppy</h2><div class="steps">
+<div>📨 Receipt logged · 52</div><div>🧬 Deduped → 23 unique</div><div>🏷️ Tagged: Needs-you 3 · Reply 2 · FYI 6 · Noise 12</div><div>📍 Status: New → Routed → Handled</div></div></div>
+<div class="stage"><h2><span class="num">3</span>Responsibility bots</h2>
+<div class="pill"><span><span class="bot">applylin</span> <small>score · apply · track</small></span><span class="cnt">8</span></div>
+<div class="pill"><span><span class="bot">Research</span> <small>company deep-dives</small></span><span class="cnt">2</span></div>
+<div class="pill"><span><span class="bot">Calendar</span> <small>invites, holds</small></span><span class="cnt">1</span></div>
+<div class="pill"><span><span class="bot">Future bot</span> <small>one routing rule</small></span><span class="cnt">–</span></div></div>
+<div class="stage"><h2><span class="num">4</span>You</h2>
+<div class="pill" style="border-color:var(--need)"><span>🔔 Needs you</span><span class="cnt">3</span></div>
+<div class="pill" style="border-color:var(--reply)"><span>✍️ Reply drafts</span><span class="cnt">2</span></div>
+<div class="pill"><span>📰 Digest</span><span class="cnt">1</span></div>
+<button class="btn b-pri" style="width:100%" onclick="go('digest')">Open digest →</button></div>
+</div>
+<div class="lane">🧑‍💻 <b style="color:var(--txt)">Firstmate</b> · own lane outside Hoppy · receives dev items only (one-way)</div>
+<div class="panel ledger"><h2>Hoppy ledger (state per intake)</h2><table><thead><tr><th>Received</th><th>Source</th><th>Item</th><th>Tag</th><th>Routed to</th><th>Status</th></tr></thead><tbody id="ledger"></tbody></table></div>
+</section>
+
+<!-- C KANBAN -->
+<section class="view on" id="kanban">
+<div class="hero"><svg class="roo mini" viewBox="0 0 64 64" aria-label="Hoppy the kangaroo"><defs><linearGradient id="rg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6b26b"/><stop offset="1" stop-color="#c8742a"/></linearGradient></defs><circle cx="32" cy="32" r="31" fill="#2a2350" stroke="#f6b26b" stroke-opacity=".45" stroke-width="1.5"/><path d="M38 9 L37 3 L40 8 L42 3 L42 10 Q47 13 48 17 Q46 19 42 18 Q40 21 40 24 Q44 26 45 29 L43 30 Q41 28 39 28 Q42 34 40 41 Q37 46 38 50 L46 55 L46 57 L34 57 Q31 53 30 49 Q22 52 8 58 Q18 50 25 44 Q27 34 31 27 Q34 20 36 15 Q35 11 38 9 Z" fill="url(#rg)" stroke="#fde7cf" stroke-width="1" stroke-linejoin="round"/><circle cx="42.5" cy="13.5" r="1.1" fill="#1a1530"/><line x1="10" y1="57.5" x2="50" y2="57.5" stroke="#f6b26b" stroke-opacity=".5" stroke-width="1.2" stroke-linecap="round"/></svg><div><b>Hoppy board</b><br><span>Every intake by status. Clear the red column and you are done for the day.</span></div></div>
+<div class="kb">
+<div class="col need"><h3>Needs you <span id="cNeed"></span></h3><div class="list" id="kNeed"></div></div>
+<div class="col reply"><h3>Reply to send <span id="cReply"></span></h3><div class="list" id="kReply"></div></div>
+<div class="col work"><h3>Bot working <span id="cWork"></span></h3><div class="list" id="kWork"></div></div>
+<div class="col fyi"><h3>FYI <span id="cFyi"></span></h3><div class="list" id="kFyi"></div></div>
+<div class="col done"><h3>Handled <span id="cDone"></span></h3><div class="list" id="kDone"></div></div>
+</div><p class="note">Click the buttons to move cards between columns (mock interaction). Hoppy updates the Gmail label as cards move.</p></section>
+
+<div class="q"><div class="panel"><b>Decide 1 · Home screen</b><p>Hoppy board as home (current), or digest first in the morning and the board the rest of the day?</p></div>
+<div class="panel"><b>Decide 2 · Job selection</b><p>One-tap Apply / Skip on cards, or a weekly review list?</p></div>
+<div class="panel"><b>Decide 3 · Where it lives</b><p>A Page you open, the daily email digest, or both.</p></div></div>
+</main><div class="toast" id="toast"></div>
+<script>
+const items=[
+{id:1,src:'li',t:'Senior React Native Developer',co:'Example Co D',bot:'applylin',tag:'need',st:'Needs you',score:92,why:'Remote · RN + TS · Stockholm'},
+{id:2,src:'js',t:'Product Engineer (Fullstack)',co:'Example Co E',bot:'applylin',tag:'need',st:'Needs you',score:87,why:'Hybrid · Next.js · Nx'},
+{id:3,src:'gm',t:'Staff Mobile Engineer',co:'Example Co F',bot:'applylin',tag:'need',st:'Needs you',score:81,why:'From alert email · 3 sources merged'},
+{id:4,src:'gm',t:'Follow-up on screening call',co:'Example Co A',bot:'applylin',tag:'reply',st:'Draft ready',why:'Recruiter asked for availability'},
+{id:5,src:'gm',t:'Thank-you after interview',co:'Example Co C',bot:'applylin',tag:'reply',st:'Draft ready',why:'Interview held yesterday'},
+{id:6,src:'gm',t:'Interview invite · Tue 10:00',co:'Example Co A',bot:'Calendar',tag:'work',st:'Hold created'},
+{id:7,src:'li',t:'Company deep-dive',co:'Example Co D',bot:'Research',tag:'work',st:'Researching'},
+{id:8,src:'js',t:'Applying · cover letter',co:'Example Co G',bot:'applylin',tag:'work',st:'Drafting'},
+{id:9,src:'gm',t:'Application received',co:'Example Co G',bot:'applylin',tag:'fyi',st:'Logged'},
+{id:10,src:'gm',t:'Position filled',co:'Example Co B',bot:'applylin',tag:'done',st:'Closed'},
+{id:11,src:'li',t:'12 alerts deduped',co:'LinkedIn',bot:'Hoppy',tag:'done',st:'Merged'},
+{id:12,src:'gm',t:'Weekly newsletter',co:'Example sender',bot:'Hoppy',tag:'done',st:'Noise · archived'}];
+const S={gm:'Gmail',li:'LinkedIn',js:'Job site'},T={need:['t-need','Needs-you'],reply:['t-reply','You-reply'],work:['t-fyi','Routed'],fyi:['t-fyi','FYI'],done:['t-done','Handled']};
+function card(i,mode){const tg=T[i.tag];let a='';
+if(i.tag=='need')a=`<div class="acts"><button class="btn b-pri" onclick="mv(${i.id},'work','Apply started')">Apply</button><button class="btn b-sec" onclick="mv(${i.id},'work','Sent to Research')">Research first</button><button class="btn b-warn" onclick="mv(${i.id},'done','Skipped')">Skip</button></div>`;
+if(i.tag=='reply')a=`<div class="acts"><button class="btn b-pri" onclick="mv(${i.id},'done','Sent (mock)')">Review & send</button><button class="btn b-sec" onclick="toast('Opens draft (mock)')">Edit</button></div>`;
+return `<div class="item"><div class="top"><span class="src ${i.src}">${S[i.src]}</span><span class="tag ${tg[0]}">${tg[1]}</span><span class="bot">${i.bot}</span>${i.score?`<span class="score">${i.score}</span>`:''}</div><div class="ttl">${i.t}</div><div class="meta">${i.co}${i.why?' · '+i.why:''} · ${i.st}</div>${a}</div>`}
+function render(){const by=k=>items.filter(i=>i.tag==k);
+dgNeed.innerHTML=by('need').map(card).join('')||'<div class="meta">All clear 🦘</div>';dgReply.innerHTML=by('reply').map(card).join('')||'<div class="meta">Nothing to send</div>';
+[['need','kNeed','cNeed'],['reply','kReply','cReply'],['work','kWork','cWork'],['fyi','kFyi','cFyi'],['done','kDone','cDone']].forEach(([k,l,c])=>{document.getElementById(l).innerHTML=by(k).map(card).join('');document.getElementById(c).textContent=by(k).length});
+ledger.innerHTML=items.map((i,n)=>`<tr><td>08:${String(5+n*3).padStart(2,'0')}</td><td><span class="src ${i.src}">${S[i.src]}</span></td><td>${i.t} · <span style="color:var(--mut)">${i.co}</span></td><td><span class="tag ${T[i.tag][0]}">${T[i.tag][1]}</span></td><td><span class="bot">${i.bot}</span></td><td>${i.st}</td></tr>`).join('')}
+function mv(id,to,msg){const i=items.find(x=>x.id==id);i.tag=to;i.st=msg;render();toast(msg)}
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('on');setTimeout(()=>t.classList.remove('on'),1400)}
+function go(v){document.querySelectorAll('nav button[data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v==v));document.querySelectorAll('.view').forEach(s=>s.classList.toggle('on',s.id==v))}
+document.querySelectorAll('nav button[data-v]').forEach(b=>b.onclick=()=>go(b.dataset.v));render();
+</script></body></html>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="roo" viewBox="0 0 64 64" role="img" aria-label="Hoppy the kangaroo">
+  <defs>
+    <linearGradient id="hoppy-roo" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6b26b"/>
+      <stop offset="1" stop-color="#c8742a"/>
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="32" r="31" fill="#2a2350" stroke="#f6b26b" stroke-opacity=".45" stroke-width="1.5"/>
+  <path d="M38 9 L37 3 L40 8 L42 3 L42 10 Q47 13 48 17 Q46 19 42 18 Q40 21 40 24 Q44 26 45 29 L43 30 Q41 28 39 28 Q42 34 40 41 Q37 46 38 50 L46 55 L46 57 L34 57 Q31 53 30 49 Q22 52 8 58 Q18 50 25 44 Q27 34 31 27 Q34 20 36 15 Q35 11 38 9 Z" fill="url(#hoppy-roo)" stroke="#fde7cf" stroke-width="1" stroke-linejoin="round"/>
+  <circle cx="42.5" cy="13.5" r="1.1" fill="#1a1530"/>
+  <line x1="10" y1="57.5" x2="50" y2="57.5" stroke="#f6b26b" stroke-opacity=".5" stroke-width="1.2" stroke-linecap="round"/>
+</svg>

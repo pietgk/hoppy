@@ -1,0 +1,27 @@
+# ADR 0003: v1 milestone
+
+Status: accepted
+
+## Decision
+
+v1 is the smallest end-to-end slice, and it is the initial target for this repository:
+
+one Gmail label (for example `Hoppy/In`) → Hoppy intake (fetch cursor, dedupe by message id) → Hoppy core (intake item + board card in "New") → Effect UI three-column board (New, Needs-you, Handled) → moving a card (UI or MCP `move_card`) persists across restart → moving to Handled sets Gmail label `Hoppy/Handled` via the write-back queue → every step in `intake_event`.
+
+MCP tools v1: intake `list_new_intakes`, `get_intake`, `request_writeback`; core `list_board`, `move_card`, `get_card`.
+
+## Out of scope for v1
+
+- LinkedIn, job sites, and Tabby sources
+- Intake dispatch to duty bots, dispatch rules, and the Ledger link
+- Duty bots calling Hoppy intake
+- Digest and Pipeline tabs, beyond placeholders
+- The full tag and label set
+- Custom columns and multiple boards
+- Human-in-the-loop actions beyond moving a card
+- Multi-user, auth beyond one Gmail account, hosting, and notifications
+- FirstMate
+
+## Next
+
+Intake dispatch to applylin, plus the LinkedIn intake source.
