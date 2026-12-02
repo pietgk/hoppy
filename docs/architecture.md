@@ -52,4 +52,6 @@ Gmail labels are a view generated from Hoppy core, not the source of truth. See 
 | `@hoppy/intake` | Hoppy intake MCP server, `IntakeSource`, and dedupe. The only package that opens `intake.db` |
 | `@hoppy/ui`     | Effect UI board. Its data layer calls Hoppy core and does not import the other servers       |
 
-`@hoppy/shared` exports `IntakeSource` as the stored record (`id`, `type`, `enabled`). `@hoppy/intake` exports `IntakeSource` as the pluggable interface (`fetchNew`). New sources are added by implementing that interface and registering them next to the Gmail stub.
+`@hoppy/shared` exports `IntakeSource` as the stored record (`id`, `type`, `enabled`). `@hoppy/intake` exports `IntakeSource` as the pluggable interface (`fetchNew`). New sources are added by implementing that interface and registering them in Hoppy intake, next to the Gmail intake source.
+
+The Gmail intake source fetches the label `Hoppy/In` (or `GMAIL_LABEL_IN`) through a `GmailClient` service and writes `raw_intake` plus `fetch_cursor`. The cursor is the Gmail history id. See [ADR 0005](decisions/0005-gmail-fetch-cursor.md). Persisted dedupe into `canonical_intake` is not part of that fetch.

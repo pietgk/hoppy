@@ -6,7 +6,7 @@ Hoppy is one intake inbox. Intake items arrive from pluggable intake sources. Th
 
 FirstMate is a separate developer-lane bot and is not part of Hoppy.
 
-This repository is the public skeleton: two MCP servers, shared glossary types, an Effect UI board, and the checks around them. The [v1 milestone](docs/milestones.md) is the initial target and is not implemented yet. The Gmail source is a stub and returns no items.
+This repository is the public skeleton: two MCP servers, shared glossary types, an Effect UI board, and the checks around them. The [v1 milestone](docs/milestones.md) is the initial target. The Gmail intake source fetches the label `Hoppy/In` into `intake.db`. The rest of the slice is not implemented yet.
 
 ## Layout
 

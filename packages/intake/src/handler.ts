@@ -1,7 +1,6 @@
 import { IntakeSourceType as IntakeSourceTypeSchema } from "@hoppy/shared";
 import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { IntakeDbLive } from "./db.ts";
 import { type CanonicalIntake, dedupeIntakes, type RawIntake } from "./dedupe.ts";
 import { IntakeSources, IntakeSourcesLive } from "./intake-source.ts";
 
@@ -63,4 +62,4 @@ export const IntakeHandlerLive = Layer.effect(
 
     return { listNewIntakes: () => listNewIntakes };
   }),
-).pipe(Layer.provide(IntakeSourcesLive), Layer.provide(IntakeDbLive));
+).pipe(Layer.provide(IntakeSourcesLive));

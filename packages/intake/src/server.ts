@@ -1,6 +1,8 @@
 import { Effect, Layer, Schema } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
+import { IntakeDbLive } from "./db.ts";
 import { CanonicalIntake } from "./dedupe.ts";
+import { GmailClientLive, GmailSettingsLive } from "./gmail-client.ts";
 import { IntakeHandler, IntakeHandlerLive, IntakeReadError } from "./handler.ts";
 
 const IntakeList = Schema.Struct({
@@ -22,7 +24,12 @@ const handlers = Layer.unwrap(
       list_new_intakes: () => handler.listNewIntakes(),
     });
   }),
-).pipe(Layer.provide(IntakeHandlerLive));
+).pipe(
+  Layer.provide(IntakeHandlerLive),
+  Layer.provide(GmailClientLive),
+  Layer.provide(GmailSettingsLive),
+  Layer.provide(IntakeDbLive),
+);
 
 /** Hoppy intake MCP server. Stdout is the protocol stream; do not log there. */
 export const IntakeServer = McpServer.layerStdio({
