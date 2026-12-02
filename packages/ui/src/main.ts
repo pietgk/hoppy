@@ -1,5 +1,5 @@
-import { BrowserHost } from "@effect/ui/html";
 import { Effect, Layer, Schema } from "effect";
+import { BrowserHost } from "effect/ui/html";
 import { HoppyBoard } from "./hoppy-board.ts";
 
 export class MissingAppRoot extends Schema.TaggedError<MissingAppRoot>()("MissingAppRoot", {

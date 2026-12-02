@@ -1,7 +1,7 @@
-import { UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
 import { Board } from "@hoppy/shared";
 import { Schema } from "effect";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { initialHoppyModel, updateHoppy } from "./model.ts";
 
 export const HoppyMessage = UiSchema.TaggedEnum({

@@ -19,6 +19,10 @@ Hoppy is a public repository. Never commit private data: tokens, `.env` files, d
 - The UI talks only to Hoppy core. It does not import `@hoppy/core` or `@hoppy/intake` and it does not open SQLite.
 - Intake sources are registered only through Hoppy intake's `IntakeSource` interface and the intake handler. Do not construct a source from Hoppy core or the UI.
 
+## Pull requests
+
+Every pull request description includes a mermaid diagram of what changed: layer wiring, data flow, or the UI tree.
+
 ## Names
 
 Glossary terms in [docs/glossary.md](docs/glossary.md) are the names used in code (`IntakeItem`, `IntakeSource`, `IntakeStatus`, `BoardCard`, `BoardColumn`, `DutyBot`, and the rest).
