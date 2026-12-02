@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-node";
 import { it } from "@effect/vitest";
-import { ConfigProvider, Effect, Schema } from "effect";
+import { ConfigProvider, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { IntakeDbLive, intakeMigrations } from "./db.ts";
 
@@ -31,7 +31,7 @@ const openLive = (filename: string) =>
   }).pipe(
     Effect.provide(IntakeDbLive),
     Effect.provide(
-      ConfigProvider.layer(ConfigProvider.fromUnknown({ HOPPY_INTAKE_DB_PATH: filename })),
+      ConfigProvider.layer(ConfigProvider.fromEnvRecord({ HOPPY_INTAKE_DB_PATH: filename })),
     ),
   );
 
@@ -129,44 +129,49 @@ const sourceRows = (filename: string) =>
     }),
   );
 
-it.effect("a fresh in-memory intake.db migrates to the latest schema", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const tables = yield* Schema.decodeUnknownEffect(Schema.Array(NameRow))(
-      yield* sql`
+const memoryDb = IntakeDbLive.pipe(
+  Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({}))),
+);
+
+it.layer(memoryDb)((it) => {
+  it.effect("a fresh in-memory intake.db migrates to the latest schema", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const tables = yield* Schema.decodeUnknownEffect(Schema.Array(NameRow))(
+        yield* sql`
         SELECT name FROM sqlite_master
         WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
         ORDER BY name
       `,
-    );
-    assert.deepStrictEqual(
-      tables.map((row) => row.name),
-      [
-        "canonical_intake",
-        "effect_sql_migrations",
-        "fetch_cursor",
-        "intake_source",
-        "raw_intake",
-        "writeback_queue",
-      ],
-    );
-    const migrations = yield* Schema.decodeUnknownEffect(Schema.Array(MigrationRow))(
-      yield* sql`
+      );
+      assert.deepStrictEqual(
+        tables.map((row) => row.name),
+        [
+          "canonical_intake",
+          "effect_sql_migrations",
+          "fetch_cursor",
+          "intake_source",
+          "raw_intake",
+          "writeback_queue",
+        ],
+      );
+      const migrations = yield* Schema.decodeUnknownEffect(Schema.Array(MigrationRow))(
+        yield* sql`
         SELECT migration_id AS migrationId, name
         FROM effect_sql_migrations
         ORDER BY migration_id
       `,
-    );
-    assert.deepStrictEqual(migrations, recordedMigrations(intakeMigrations));
-    const sources = yield* Schema.decodeUnknownEffect(Schema.Array(SourceRow))(
-      yield* sql`SELECT id, type, config, enabled FROM intake_source ORDER BY id`,
-    );
-    assert.deepStrictEqual(sources, [{ id: "src_gmail", type: "gmail", config: "{}", enabled: 1 }]);
-  }).pipe(
-    Effect.provide(IntakeDbLive),
-    Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({}))),
-  ),
-);
+      );
+      assert.deepStrictEqual(migrations, recordedMigrations(intakeMigrations));
+      const sources = yield* Schema.decodeUnknownEffect(Schema.Array(SourceRow))(
+        yield* sql`SELECT id, type, config, enabled FROM intake_source ORDER BY id`,
+      );
+      assert.deepStrictEqual(sources, [
+        { id: "src_gmail", type: "gmail", config: "{}", enabled: 1 },
+      ]);
+    }),
+  );
+});
 
 it.effect("a file-backed intake.db migrated twice is a no-op", () =>
   Effect.gen(function* () {

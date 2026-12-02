@@ -1,0 +1,202 @@
+import { Effect, Layer } from "effect";
+import type { HttpClientRequest } from "effect/http";
+import { type HttpBody, HttpClient, HttpClientResponse } from "effect/http";
+
+export type GmailScript =
+  | "live"
+  | "single"
+  | "later"
+  | "invalid"
+  | "missing-label"
+  | "expired"
+  | "quota"
+  | "auth-forbidden"
+  | "rate"
+  | "server"
+  | "deleted";
+
+const requestText = (body: HttpBody.HttpBody): string => {
+  if (body._tag === "Uint8Array") return body.text ?? new TextDecoder().decode(body.body);
+  return "";
+};
+
+const jsonResponse = (
+  request: HttpClientRequest.HttpClientRequest,
+  status: number,
+  body: unknown,
+  headers?: Record<string, string>,
+) =>
+  HttpClientResponse.fromWeb(
+    request,
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json", ...headers },
+    }),
+  );
+
+const messageResponse = (id: string) => {
+  const subjects: Record<string, string> = {
+    examplemessage1: "Application received — Example Co",
+    examplemessage2: "Second note — Example Co",
+    examplemessage3: "Interview hold — Example Co",
+    examplemessage4: "Saved role — Example Co",
+  };
+  const labelId = id === "examplemessage4" ? "Label_4" : "Label_1";
+  return {
+    id,
+    threadId: `thread-${id}`,
+    historyId: id === "examplemessage3" ? "150" : id === "examplemessage4" ? "80" : "90",
+    labelIds: [labelId],
+    snippet:
+      id === "examplemessage4"
+        ? "Saved for later at Example Co"
+        : "Thanks for applying to Example Co",
+    internalDate: "1700000000000",
+    payload: {
+      mimeType: "text/plain",
+      headers: [
+        { name: "Subject", value: subjects[id] ?? "" },
+        { name: "From", value: "hiring@example.com" },
+        { name: "To", value: "private-inbox@example.com" },
+      ],
+    },
+  };
+};
+
+/** Scripted Gmail and token HTTP responses. It does not retry or walk history. */
+export const scriptedGmail = (
+  urls: Array<string>,
+  tokenBodies: Array<string>,
+  script: GmailScript,
+) => {
+  let labelStrikes = 0;
+  return Layer.succeed(
+    HttpClient.HttpClient,
+    HttpClient.make((request, url) => {
+      urls.push(url.href);
+      if (url.origin === "https://oauth2.googleapis.com") {
+        tokenBodies.push(requestText(request.body));
+        if (script === "invalid") {
+          return Effect.succeed(jsonResponse(request, 400, { error: "invalid_grant" }));
+        }
+        return Effect.succeed(
+          jsonResponse(request, 200, {
+            access_token: "example-access-token",
+            token_type: "Bearer",
+            expires_in: 3600,
+          }),
+        );
+      }
+      if (url.pathname.endsWith("/labels")) {
+        labelStrikes += 1;
+        if (script === "quota" && labelStrikes <= 2) {
+          const reason = labelStrikes === 1 ? "userRateLimitExceeded" : "rateLimitExceeded";
+          return Effect.succeed(jsonResponse(request, 403, { error: { errors: [{ reason }] } }));
+        }
+        if (script === "auth-forbidden") {
+          return Effect.succeed(
+            jsonResponse(request, 403, {
+              error: { errors: [{ reason: "insufficientPermissions" }] },
+            }),
+          );
+        }
+        if (script === "rate" && labelStrikes === 1) {
+          return Effect.succeed(
+            jsonResponse(request, 429, { error: { code: 429 } }, { "retry-after": "2" }),
+          );
+        }
+        if (script === "server") {
+          return Effect.succeed(jsonResponse(request, 503, { error: { code: 503 } }));
+        }
+        const labels =
+          script === "missing-label"
+            ? [{ id: "Label_9", name: "Other" }]
+            : script === "later"
+              ? [
+                  { id: "Label_1", name: "Hoppy/In" },
+                  { id: "Label_4", name: "Hoppy/Later" },
+                ]
+              : [
+                  { id: "Label_9", name: "Other" },
+                  { id: "Label_1", name: "Hoppy/In" },
+                ];
+        return Effect.succeed(jsonResponse(request, 200, { labels }));
+      }
+      if (script === "expired" && url.pathname.endsWith("/history")) {
+        return Effect.succeed(jsonResponse(request, 404, { error: { code: 404 } }));
+      }
+      if (url.pathname.endsWith("/profile")) {
+        return Effect.succeed(
+          jsonResponse(request, 200, {
+            emailAddress: "profile-address@example.com",
+            historyId: "100",
+          }),
+        );
+      }
+      if (url.pathname.endsWith("/messages")) {
+        if (script === "single") {
+          return Effect.succeed(
+            jsonResponse(request, 200, {
+              messages: [{ id: "examplemessage1", threadId: "threadexample1" }],
+            }),
+          );
+        }
+        if (script === "later") {
+          return Effect.succeed(
+            jsonResponse(request, 200, {
+              messages: [{ id: "examplemessage4", threadId: "threadexample4" }],
+            }),
+          );
+        }
+        if (url.searchParams.get("pageToken") === "p2") {
+          return Effect.succeed(
+            jsonResponse(request, 200, {
+              messages: [{ id: "examplemessage2", threadId: "threadexample2" }],
+            }),
+          );
+        }
+        return Effect.succeed(
+          jsonResponse(request, 200, {
+            messages: [{ id: "examplemessage1", threadId: "threadexample1" }],
+            nextPageToken: "p2",
+          }),
+        );
+      }
+      if (url.pathname.endsWith("/history")) {
+        return Effect.succeed(
+          jsonResponse(request, 200, {
+            historyId: "200",
+            history: [
+              {
+                messagesAdded: [
+                  {
+                    message: {
+                      id: "examplemessage3",
+                      threadId: "threadexample3",
+                      labelIds: ["Label_1"],
+                    },
+                  },
+                  {
+                    message: {
+                      id: "examplemessageother",
+                      threadId: "threadother",
+                      labelIds: ["Label_9"],
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+      }
+      const id = url.pathname.split("/").at(-1) ?? "";
+      if (script === "deleted" && id === "examplemessage2") {
+        return Effect.succeed(jsonResponse(request, 404, { error: { code: 404 } }));
+      }
+      if (url.pathname.includes("/messages/")) {
+        return Effect.succeed(jsonResponse(request, 200, messageResponse(id)));
+      }
+      return Effect.succeed(jsonResponse(request, 599, { unexpected: url.pathname }));
+    }),
+  );
+};

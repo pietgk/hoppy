@@ -1,7 +1,7 @@
 import { Board } from "@hoppy/shared";
 import { Effect, Layer } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
-import { BoardReadError, BoardStore, BoardStoreLive } from "./board-store.ts";
+import { BoardReadError, BoardStore } from "./board-store.ts";
 
 const ListBoard = Tool.make("list_board", {
   description: "List Hoppy board columns and cards.",
@@ -18,9 +18,9 @@ const handlers = Layer.unwrap(
       list_board: () => store.listBoard(),
     });
   }),
-).pipe(Layer.provide(BoardStoreLive));
+);
 
-/** Hoppy core MCP server. Stdout is the protocol stream; do not log there. */
+/** Hoppy core MCP server. Dependencies are provided by the composition root. */
 export const CoreServer = McpServer.layerStdio({
   name: "hoppy-core",
   version: "0.0.0",

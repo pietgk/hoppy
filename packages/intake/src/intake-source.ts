@@ -1,15 +1,10 @@
 import type { IntakeSourceType } from "@hoppy/shared";
 import { Context, Effect, Layer, Schema } from "effect";
-import { SqlClient } from "effect/sql";
 import type { RawIntake } from "./dedupe.ts";
-import { GmailClient, GmailSettings, gmailAccessMessages } from "./gmail-client.ts";
-import {
-  fetchGmailNew,
-  gmailCredentialsMissing,
-  gmailCredentialsRejected,
-  gmailPersistFailed,
-  gmailSourceId,
-} from "./gmail-source.ts";
+import { GmailClient } from "./gmail-client.ts";
+import { gmailLabel } from "./gmail-config.ts";
+import { describeFetchFailure, fetchGmailNew, gmailSourceId } from "./gmail-source.ts";
+import { RawIntakeRepo } from "./raw-intake-repo.ts";
 
 export class IntakeSourceError extends Schema.TaggedError<IntakeSourceError>()(
   "IntakeSourceError",
@@ -40,37 +35,6 @@ export interface IntakeSource {
   ) => Effect.Effect<ReadonlyArray<RawIntake>, IntakeSourceError>;
 }
 
-const isRecord = (error: unknown): error is Record<string, unknown> =>
-  typeof error === "object" && error !== null;
-
-const toIntakeSourceError = (error: unknown): IntakeSourceError => {
-  if (!isRecord(error)) {
-    return new IntakeSourceError({ reason: "persist", message: gmailPersistFailed });
-  }
-  if (error._tag === "GmailCredentialsError") {
-    return new IntakeSourceError({
-      reason: "credentials",
-      message: error.reason === "missing" ? gmailCredentialsMissing : gmailCredentialsRejected,
-    });
-  }
-  if (error._tag === "GmailAccessError" && typeof error.message === "string") {
-    return new IntakeSourceError({ reason: "access", message: error.message });
-  }
-  if (error._tag === "GmailRateLimited") {
-    return new IntakeSourceError({
-      reason: "rate-limit",
-      message: gmailAccessMessages.rateLimited,
-    });
-  }
-  if (error._tag === "GmailHistoryExpired") {
-    return new IntakeSourceError({
-      reason: "access",
-      message: gmailAccessMessages.historyRelisted,
-    });
-  }
-  return new IntakeSourceError({ reason: "persist", message: gmailPersistFailed });
-};
-
 export class IntakeSources extends Context.Service<
   IntakeSources,
   {
@@ -78,20 +42,23 @@ export class IntakeSources extends Context.Service<
   }
 >()("@hoppy/intake/IntakeSources") {}
 
-/** Gmail intake source. `GmailClient` and intake.db are supplied by the layer. */
+/** Gmail intake source. `GmailClient`, `RawIntakeRepo`, and intake.db are supplied by the layer. */
 export const IntakeSourcesLive = Layer.effect(
   IntakeSources,
   Effect.gen(function* () {
     const gmailClient = yield* GmailClient;
-    const sql = yield* SqlClient.SqlClient;
-    const settings = yield* GmailSettings;
+    const repo = yield* RawIntakeRepo;
+    const labelIn = yield* gmailLabel;
     const gmail: IntakeSource = {
       id: gmailSourceId,
       type: "gmail",
       enabled: true,
       fetchNew: (cursor) =>
-        fetchGmailNew(gmailClient, sql, settings, cursor).pipe(
-          Effect.mapError(toIntakeSourceError),
+        fetchGmailNew(gmailClient, repo, labelIn, cursor).pipe(
+          Effect.mapError((error) => {
+            const described = describeFetchFailure(error);
+            return new IntakeSourceError({ reason: described.reason, message: described.message });
+          }),
         ),
     };
     const registered: ReadonlyArray<IntakeSource> = [gmail];

@@ -1,22 +1,17 @@
 import { type Board, BoardCard, BoardColumn } from "@hoppy/shared";
 import { Context, Effect, Layer, Schema } from "effect";
-import { SqlClient } from "effect/sql";
-import { CoreDbLive } from "./db.ts";
+import { SqlClient, SqlSchema } from "effect/sql";
 
 export class BoardReadError extends Schema.TaggedError<BoardReadError>()("BoardReadError", {
   message: Schema.String,
 }) {}
 
-const readError = (error: unknown): BoardReadError =>
-  new BoardReadError({
-    message:
-      typeof error === "object" &&
-      error !== null &&
-      "message" in error &&
-      typeof error.message === "string"
-        ? error.message
-        : "Failed to read the Hoppy board",
-  });
+const Empty = Schema.Struct({});
+
+const readMessage = (message: string, fallback: string): string => {
+  const trimmed = message.trim();
+  return trimmed === "" ? fallback : trimmed;
+};
 
 export class BoardStore extends Context.Service<
   BoardStore,
@@ -29,13 +24,19 @@ export const BoardStoreLive = Layer.effect(
   BoardStore,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const listBoard = Effect.gen(function* () {
-      const columnRows = yield* sql`
+    const columns = SqlSchema.findAll({
+      Request: Empty,
+      Result: BoardColumn,
+      execute: () => sql`
         SELECT id, name, sort_order AS sortOrder, maps_to_status AS mapsToStatus
         FROM board_column
         ORDER BY sort_order
-      `;
-      const cardRows = yield* sql`
+      `,
+    });
+    const cards = SqlSchema.findAll({
+      Request: Empty,
+      Result: BoardCard,
+      execute: () => sql`
         SELECT
           id,
           intake_item_id AS intakeItemId,
@@ -45,12 +46,30 @@ export const BoardStoreLive = Layer.effect(
           updated_at AS updatedAt
         FROM board_card
         ORDER BY rank
-      `;
-      const columns = yield* Schema.decodeUnknownEffect(Schema.Array(BoardColumn))(columnRows);
-      const cards = yield* Schema.decodeUnknownEffect(Schema.Array(BoardCard))(cardRows);
-      return { columns, cards };
-    }).pipe(Effect.mapError(readError));
+      `,
+    });
+    const listBoard = Effect.gen(function* () {
+      return {
+        columns: yield* columns({}),
+        cards: yield* cards({}),
+      };
+    }).pipe(
+      Effect.catchTags({
+        SqlError: (error) =>
+          Effect.fail(
+            new BoardReadError({
+              message: readMessage(error.message, "Failed to read the Hoppy board"),
+            }),
+          ),
+        SchemaError: (error) =>
+          Effect.fail(
+            new BoardReadError({
+              message: readMessage(error.message, "Failed to read the Hoppy board"),
+            }),
+          ),
+      }),
+    );
 
     return { listBoard: () => listBoard };
   }),
-).pipe(Layer.provide(CoreDbLive));
+);
