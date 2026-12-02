@@ -105,15 +105,16 @@ export const intakeMigrations: Record<
   "0002_raw_intake_identity": migration0002RawIntakeIdentity,
 };
 
+/** Path to intake.db. Missing values use an in-memory database. */
+export const DbConfig = Config.String("HOPPY_INTAKE_DB_PATH").pipe(Config.withDefault(":memory:"));
+
 /**
  * Opens intake.db and applies its migrations before the client is used.
  * Hoppy core must not use this layer.
  */
 export const IntakeDbLive = Layer.unwrap(
   Effect.gen(function* () {
-    const filename = yield* Config.String("HOPPY_INTAKE_DB_PATH").pipe(
-      Config.withDefault(":memory:"),
-    );
+    const filename = yield* DbConfig;
     const sqlite = SqliteClient.layer({
       filename,
       disableWAL: filename === ":memory:",

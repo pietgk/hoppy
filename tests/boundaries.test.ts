@@ -45,4 +45,18 @@ it("each server only names its own database", () => {
   assert.equal(core.includes("HOPPY_INTAKE_DB_PATH"), false);
   assert.equal(intake.includes("core.db"), false);
   assert.equal(intake.includes("HOPPY_CORE_DB_PATH"), false);
+  assert.equal(core.includes("process.env"), false);
+  assert.equal(intake.includes("process.env"), false);
+  assert.equal(core.includes("CoreDbLive"), true);
+  assert.equal(read("packages/core/src/board-store.ts").includes("CoreDbLive"), false);
+  assert.equal(read("packages/core/src/server.ts").includes("CoreDbLive"), false);
+  assert.equal(read("packages/intake/src/handler.ts").includes("Layer.provide"), false);
+  assert.equal(read("packages/intake/src/server.ts").includes("IntakeDbLive"), false);
+  assert.equal(read("packages/intake/src/server.ts").includes("GmailClientLive"), false);
+  assert.equal(intake.includes("credentialsFrom"), false);
+  assert.equal(intake.includes("labelFrom"), false);
+  assert.equal(intake.includes("readError"), false);
+  assert.equal(core.includes("readError"), false);
+  assert.equal(core.includes("CoreSchema"), false);
+  assert.equal(intake.includes("IntakeSchema"), false);
 });

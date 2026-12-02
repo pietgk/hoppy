@@ -1,8 +1,21 @@
-import { Context, Duration, Effect, Layer, Redacted, Schedule, Schema } from "effect";
+import {
+  Cause,
+  ConfigProvider,
+  Context,
+  Duration,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Predicate,
+  Redacted,
+  Schedule,
+  Schema,
+  Stream,
+} from "effect";
 import { Headers, HttpClient, HttpClientRequest } from "effect/http";
-
-/** Default in-label. `GMAIL_LABEL_IN` overrides it. */
-export const defaultGmailLabelIn = "Hoppy/In";
+import type { HttpClientError } from "effect/http/HttpClientError";
+import { gmailCredentials } from "./gmail-config.ts";
 
 /**
  * Fixed failure text. Credential values, mailbox addresses, and message
@@ -22,6 +35,9 @@ export const gmailAccessMessages = {
 /** One Gmail request, including its retries, must finish within this budget per attempt. */
 const requestTimeout = "10 seconds";
 
+/** Shorter than the Gmail access-token lifetime of one hour. */
+const accessTokenTtl = "45 minutes";
+
 /** How many times a rate-limited request is retried after the first attempt. */
 const retryLimit = 3;
 
@@ -30,72 +46,6 @@ const maxRetryAfter = Duration.seconds(60);
 
 export const gmailRequestFailed = (status: number): string =>
   `${gmailAccessMessages.requestFailed} (${status})`;
-
-/** Blank or non-string values fall back to {@link defaultGmailLabelIn}. */
-export const labelFrom = (value: unknown): string => {
-  if (typeof value !== "string") return defaultGmailLabelIn;
-  const trimmed = value.trim();
-  return trimmed === "" ? defaultGmailLabelIn : trimmed;
-};
-
-const CredentialInput = Schema.Struct({
-  clientId: Schema.UndefinedOr(Schema.String),
-  clientSecret: Schema.UndefinedOr(Schema.String),
-  refreshToken: Schema.UndefinedOr(Schema.String),
-});
-
-export interface GmailCredentials {
-  readonly clientId: Redacted.Redacted<string>;
-  readonly clientSecret: Redacted.Redacted<string>;
-  readonly refreshToken: Redacted.Redacted<string>;
-}
-
-/** Decodes credential fields. A schema failure becomes a missing-credentials error. */
-export const credentialsFrom = (input: {
-  readonly clientId: string | undefined;
-  readonly clientSecret: string | undefined;
-  readonly refreshToken: string | undefined;
-}) =>
-  Effect.gen(function* () {
-    const decoded = yield* Schema.decodeUnknownEffect(CredentialInput)(input).pipe(
-      Effect.mapError(() => new GmailCredentialsError({ reason: "missing" })),
-    );
-    const clientId = decoded.clientId?.trim() ?? "";
-    const clientSecret = decoded.clientSecret?.trim() ?? "";
-    const refreshToken = decoded.refreshToken?.trim() ?? "";
-    if (clientId === "" || clientSecret === "" || refreshToken === "") {
-      return yield* Effect.fail(new GmailCredentialsError({ reason: "missing" }));
-    }
-    return {
-      clientId: Redacted.make(clientId),
-      clientSecret: Redacted.make(clientSecret),
-      refreshToken: Redacted.make(refreshToken),
-    };
-  });
-
-export interface GmailSettingsShape {
-  readonly labelIn: string;
-  readonly loadCredentials: Effect.Effect<GmailCredentials, GmailCredentialsError>;
-}
-
-/** Label and credentials for the Gmail intake source. The live layer reads the environment. */
-export class GmailSettings extends Context.Service<GmailSettings, GmailSettingsShape>()(
-  "@hoppy/intake/GmailSettings",
-) {}
-
-export const GmailSettingsLive = Layer.effect(
-  GmailSettings,
-  Effect.sync(() => ({
-    labelIn: labelFrom(process.env.GMAIL_LABEL_IN),
-    loadCredentials: Effect.suspend(() =>
-      credentialsFrom({
-        clientId: process.env.GMAIL_CLIENT_ID,
-        clientSecret: process.env.GMAIL_CLIENT_SECRET,
-        refreshToken: process.env.GMAIL_REFRESH_TOKEN,
-      }),
-    ),
-  })),
-);
 
 export class GmailCredentialsError extends Schema.TaggedError<GmailCredentialsError>()(
   "GmailCredentialsError",
@@ -130,18 +80,44 @@ export class GmailRateLimited extends Schema.TaggedError<GmailRateLimited>()("Gm
 
 const quotaReasons = new Set(["rateLimitExceeded", "userRateLimitExceeded"]);
 
-const retryAfterDelay = (error: unknown): Duration.Duration | undefined => {
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "_tag" in error &&
-    error._tag === "GmailRateLimited" &&
-    "retryAfter" in error &&
-    typeof error.retryAfter === "number"
-  ) {
-    return Duration.min(Duration.seconds(error.retryAfter), maxRetryAfter);
+export interface GmailStatusInput<E404> {
+  readonly kind: "gmail" | "token";
+  readonly status: number;
+  readonly quota: boolean;
+  readonly retryAfter: number | null;
+  readonly notFound: E404;
+}
+
+/** Maps an HTTP status to a Gmail error. A 2xx status returns null. */
+export const gmailStatusError = <E404>(
+  input: GmailStatusInput<E404>,
+): GmailCredentialsError | GmailAccessError | GmailRateLimited | E404 | null => {
+  if (input.status >= 200 && input.status < 300) return null;
+  const limited = () => new GmailRateLimited({ retryAfter: input.retryAfter });
+  if (input.kind === "token") {
+    if (input.status === 429 || (input.status >= 500 && input.status <= 599)) return limited();
+    if (input.status === 403 && input.quota) return limited();
+    if (input.status === 400 || input.status === 401 || input.status === 403) {
+      return new GmailCredentialsError({ reason: "invalid" });
+    }
+    return new GmailAccessError({ message: gmailAccessMessages.tokenRequestFailed });
   }
-  return undefined;
+  if (input.status === 401) return new GmailCredentialsError({ reason: "invalid" });
+  if (input.status === 403) {
+    return input.quota ? limited() : new GmailCredentialsError({ reason: "invalid" });
+  }
+  if (input.status === 429 || (input.status >= 500 && input.status <= 599)) return limited();
+  if (input.status === 404) return input.notFound;
+  return new GmailAccessError({ message: gmailRequestFailed(input.status) });
+};
+
+const isRateLimited = Predicate.isTagged("GmailRateLimited");
+
+const retryAfterDelay = (error: unknown): Duration.Duration | undefined => {
+  if (!isRateLimited(error) || !(error instanceof GmailRateLimited) || error.retryAfter === null) {
+    return undefined;
+  }
+  return Duration.min(Duration.seconds(error.retryAfter), maxRetryAfter);
 };
 
 /** Exponential backoff from 1 second, with jitter, at most three retries. */
@@ -159,11 +135,7 @@ const transientRetry = Schedule.exponential("1 second").pipe(
 const retryTransient = <A, E, R>(self: Effect.Effect<A, E, R>) =>
   self.pipe(
     Effect.retry({
-      while: (error: E) =>
-        typeof error === "object" &&
-        error !== null &&
-        "_tag" in error &&
-        error._tag === "GmailRateLimited",
+      while: (error: E) => isRateLimited(error),
       schedule: transientRetry,
     }),
   );
@@ -199,52 +171,13 @@ export interface GmailFetchInput {
 export interface GmailClientShape {
   readonly fetchLabeled: (
     input: GmailFetchInput,
-  ) => Effect.Effect<
-    GmailPage,
-    GmailCredentialsError | GmailAccessError | GmailRateLimited | GmailHistoryExpired
-  >;
+  ) => Effect.Effect<GmailPage, GmailCredentialsError | GmailAccessError | GmailRateLimited>;
 }
 
-/** Gmail access. Tests provide an in-memory layer; the live layer calls the API. */
+/** Gmail access. Tests provide a scripted HttpClient; the live layer calls the API. */
 export class GmailClient extends Context.Service<GmailClient, GmailClientShape>()(
   "@hoppy/intake/GmailClient",
 ) {}
-
-export interface GmailMailbox {
-  readonly messages: Array<GmailMessage>;
-  historyId: string;
-}
-
-const byId = (messages: ReadonlyArray<GmailMessage>): Array<GmailMessage> =>
-  [...messages].sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
-
-const historyOrder = (left: string, right: string): number | undefined => {
-  if (!/^\d+$/.test(left) || !/^\d+$/.test(right)) return undefined;
-  const a = BigInt(left);
-  const b = BigInt(right);
-  if (a < b) return -1;
-  if (a > b) return 1;
-  return 0;
-};
-
-/**
- * In-memory mailbox. A null cursor lists every message with the label.
- * A history cursor lists only messages whose history id is newer.
- * It does not retry, follow redirects, or relist an expired history id.
- */
-export const gmailClientLayer = (mailbox: GmailMailbox): Layer.Layer<GmailClient> =>
-  Layer.succeed(GmailClient, {
-    fetchLabeled: (input) =>
-      Effect.sync(() => {
-        const labeled = byId(mailbox.messages.filter((message) => message.label === input.label));
-        const cursor = input.cursor?.trim() ?? "";
-        if (cursor === "") {
-          return { messages: labeled, cursor: mailbox.historyId, notice: null };
-        }
-        const fresh = labeled.filter((message) => historyOrder(cursor, message.historyId) === -1);
-        return { messages: byId(fresh), cursor: mailbox.historyId, notice: null };
-      }),
-  });
 
 const tokenUrl = "https://oauth2.googleapis.com/token";
 const gmailRoot = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -344,6 +277,11 @@ const GoogleErrorBody = Schema.Struct({
 
 type Query = Array<readonly [string, string]>;
 
+interface PageCursor {
+  readonly token: string | null;
+  readonly page: number;
+}
+
 const nextToken = (value: string | undefined): string | null => {
   const token = value?.trim() ?? "";
   return token === "" ? null : token;
@@ -354,20 +292,8 @@ const headerValue = (
   name: string,
 ): string => headers?.find((item) => item.name.toLowerCase() === name)?.value ?? "";
 
-const isQuotaResponse = (response: { readonly json: Effect.Effect<unknown, unknown> }) =>
-  response.json.pipe(
-    Effect.flatMap((json) =>
-      Schema.decodeUnknownEffect(GoogleErrorBody)(json).pipe(
-        Effect.map(
-          (body) =>
-            body.error?.errors?.some(
-              (item) => item.reason !== undefined && quotaReasons.has(item.reason),
-            ) === true,
-        ),
-      ),
-    ),
-    Effect.catch(() => Effect.succeed(false)),
-  );
+const byId = (messages: ReadonlyArray<GmailMessage>): Array<GmailMessage> =>
+  [...messages].sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
 
 const retryAfterSeconds = (headers: Headers.Headers): number | null => {
   const raw = Headers.get(headers, "retry-after");
@@ -381,70 +307,109 @@ const retryAfterSeconds = (headers: Headers.Headers): number | null => {
   return Math.min(seconds, Duration.toSeconds(maxRetryAfter));
 };
 
-const rateLimited = (headers: Headers.Headers) =>
-  new GmailRateLimited({ retryAfter: retryAfterSeconds(headers) });
+const quotaExceeded = (response: { readonly json: Effect.Effect<unknown, unknown> }) =>
+  response.json.pipe(
+    Effect.flatMap((json) => Schema.decodeUnknownEffect(GoogleErrorBody)(json)),
+    Effect.map(
+      (body) =>
+        body.error?.errors?.some(
+          (item) => item.reason !== undefined && quotaReasons.has(item.reason),
+        ) === true,
+    ),
+    Effect.catch(() => Effect.succeed(false)),
+  );
 
-const withRequestTimeout = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(
-    Effect.timeoutOrElse({
-      duration: requestTimeout,
-      orElse: () => Effect.fail(new GmailRateLimited({ retryAfter: null })),
+const isTimeout = (error: HttpClientError): boolean =>
+  error.reason._tag === "TransportError" && Cause.isTimeoutError(error.reason.cause);
+
+interface RequestOptions<E404> {
+  readonly kind: "gmail" | "token";
+  readonly notFound: E404;
+  readonly decodeError: GmailAccessError | GmailCredentialsError;
+  readonly transportError: GmailAccessError;
+}
+
+const failFromHttp = <E404>(error: HttpClientError, options: RequestOptions<E404>) =>
+  Effect.gen(function* () {
+    if (isTimeout(error)) {
+      return yield* Effect.fail(new GmailRateLimited({ retryAfter: null }));
+    }
+    if (error.reason._tag !== "StatusCodeError") {
+      return yield* Effect.fail(options.transportError);
+    }
+    const response = error.reason.response;
+    const quota = response.status === 403 ? yield* quotaExceeded(response) : false;
+    const mapped = gmailStatusError({
+      kind: options.kind,
+      status: response.status,
+      quota,
+      retryAfter: retryAfterSeconds(response.headers),
+      notFound: options.notFound,
+    });
+    return yield* Effect.fail(mapped ?? options.decodeError);
+  });
+
+const execute = <S extends Schema.Constraint, E404, R>(
+  send: Effect.Effect<
+    { readonly json: Effect.Effect<unknown, HttpClientError> },
+    HttpClientError,
+    R
+  >,
+  schema: S,
+  options: RequestOptions<E404>,
+) =>
+  retryTransient(
+    Effect.gen(function* () {
+      const response = yield* send.pipe(
+        Effect.catchTag("HttpClientError", (error) => failFromHttp(error, options)),
+      );
+      const json = yield* response.json.pipe(Effect.mapError(() => options.decodeError));
+      return yield* Schema.decodeUnknownEffect(schema)(json).pipe(
+        Effect.catchTag("SchemaError", () => Effect.fail(options.decodeError)),
+      );
     }),
   );
 
+const gmailOptions = <E404>(notFound: E404): RequestOptions<E404> => ({
+  kind: "gmail",
+  notFound,
+  decodeError: new GmailAccessError({ message: gmailAccessMessages.unreadable }),
+  transportError: new GmailAccessError({ message: gmailAccessMessages.requestFailed }),
+});
+
+const tokenOptions = (): RequestOptions<GmailAccessError> => ({
+  kind: "token",
+  notFound: new GmailAccessError({ message: gmailAccessMessages.tokenRequestFailed }),
+  decodeError: new GmailCredentialsError({ reason: "invalid" }),
+  transportError: new GmailAccessError({ message: gmailAccessMessages.tokenRequestFailed }),
+});
+
+const requestFailed = () => new GmailAccessError({ message: gmailAccessMessages.requestFailed });
+
 const gmailGet = <S extends Schema.Constraint, E404>(
   client: HttpClient.HttpClient,
-  accessToken: Redacted.Redacted<string>,
   path: string,
   urlParams: Query,
   schema: S,
   notFound: E404,
-) =>
-  retryTransient(
-    Effect.gen(function* () {
-      const response = yield* withRequestTimeout(
-        client
-          .get(`${gmailRoot}${path}`, {
-            headers: { authorization: `Bearer ${Redacted.value(accessToken)}` },
-            urlParams,
-          })
-          .pipe(
-            Effect.mapError(
-              () => new GmailAccessError({ message: gmailAccessMessages.requestFailed }),
-            ),
-          ),
-      );
-      if (response.status === 401) {
-        return yield* Effect.fail(new GmailCredentialsError({ reason: "invalid" }));
-      }
-      if (response.status === 403) {
-        const quota = yield* isQuotaResponse(response);
-        if (quota) return yield* Effect.fail(rateLimited(response.headers));
-        return yield* Effect.fail(new GmailCredentialsError({ reason: "invalid" }));
-      }
-      if (response.status === 429 || (response.status >= 500 && response.status <= 599)) {
-        return yield* Effect.fail(rateLimited(response.headers));
-      }
-      if (response.status === 404) {
-        return yield* Effect.fail(notFound);
-      }
-      if (response.status !== 200) {
-        return yield* Effect.fail(
-          new GmailAccessError({ message: gmailRequestFailed(response.status) }),
-        );
-      }
-      const json = yield* response.json.pipe(
-        Effect.mapError(() => new GmailAccessError({ message: gmailAccessMessages.unreadable })),
-      );
-      return yield* Schema.decodeUnknownEffect(schema)(json).pipe(
-        Effect.mapError(() => new GmailAccessError({ message: gmailAccessMessages.unreadable })),
-      );
-    }),
-  );
+) => execute(client.get(path, { urlParams }), schema, gmailOptions(notFound));
 
-const exchangeToken = (client: HttpClient.HttpClient, settings: GmailSettingsShape) =>
+const blankSecret = (value: Redacted.Redacted<string>): boolean => Redacted.value(value) === "";
+
+const exchangeToken = (client: HttpClient.HttpClient) =>
   Effect.gen(function* () {
-    const credentials = yield* settings.loadCredentials;
+    const credentials = yield* gmailCredentials.pipe(
+      Effect.catchTag("ConfigError", () =>
+        Effect.fail(new GmailCredentialsError({ reason: "missing" })),
+      ),
+    );
+    if (
+      blankSecret(credentials.clientId) ||
+      blankSecret(credentials.clientSecret) ||
+      blankSecret(credentials.refreshToken)
+    ) {
+      return yield* Effect.fail(new GmailCredentialsError({ reason: "missing" }));
+    }
     const request = HttpClientRequest.post(tokenUrl).pipe(
       HttpClientRequest.bodyUrlParams({
         client_id: credentials.clientId,
@@ -453,111 +418,84 @@ const exchangeToken = (client: HttpClient.HttpClient, settings: GmailSettingsSha
         grant_type: "refresh_token",
       }),
     );
-    const response = yield* withRequestTimeout(
-      client
-        .execute(request)
-        .pipe(
-          Effect.mapError(
-            () => new GmailAccessError({ message: gmailAccessMessages.tokenRequestFailed }),
-          ),
-        ),
-    );
-    if (response.status === 429 || (response.status >= 500 && response.status <= 599)) {
-      return yield* Effect.fail(rateLimited(response.headers));
-    }
-    if (response.status === 403) {
-      const quota = yield* isQuotaResponse(response);
-      if (quota) return yield* Effect.fail(rateLimited(response.headers));
-    }
-    if (response.status === 400 || response.status === 401 || response.status === 403) {
-      return yield* Effect.fail(new GmailCredentialsError({ reason: "invalid" }));
-    }
-    if (response.status !== 200) {
-      return yield* Effect.fail(
-        new GmailAccessError({ message: gmailAccessMessages.tokenRequestFailed }),
-      );
-    }
-    const json = yield* response.json.pipe(
-      Effect.mapError(() => new GmailCredentialsError({ reason: "invalid" })),
-    );
-    const decoded = yield* Schema.decodeUnknownEffect(TokenBody)(json).pipe(
-      Effect.mapError(() => new GmailCredentialsError({ reason: "invalid" })),
-    );
+    const decoded = yield* execute(client.execute(request), TokenBody, tokenOptions());
     return Redacted.make(decoded.access_token);
   }).pipe(retryTransient);
 
-const findLabelId = (
-  client: HttpClient.HttpClient,
-  accessToken: Redacted.Redacted<string>,
-  label: string,
+const pageLimit = () => new GmailAccessError({ message: gmailAccessMessages.pageLimit });
+
+const firstPage: PageCursor = { token: null, page: 0 };
+
+const nextPage = (next: string | null, page: number): Option.Option<PageCursor> =>
+  next === null ? Option.none() : Option.some({ token: next, page });
+
+const paginate = <A, E, R>(
+  load: (
+    pageToken: string | null,
+  ) => Effect.Effect<{ readonly value: A; readonly nextPageToken: string | undefined }, E, R>,
 ) =>
+  Stream.runCollect(
+    Stream.paginate(firstPage, (state) =>
+      Effect.gen(function* () {
+        if (state.page >= maxPages) return yield* Effect.fail(pageLimit());
+        const loaded = yield* load(state.token);
+        return [[loaded.value], nextPage(nextToken(loaded.nextPageToken), state.page + 1)] as const;
+      }),
+    ),
+  );
+
+const findLabelId = (client: HttpClient.HttpClient, label: string) =>
   Effect.gen(function* () {
-    let pageToken: string | null = null;
-    for (let page = 0; page < maxPages; page++) {
-      const params: Query = [];
-      if (pageToken !== null) params.push(["pageToken", pageToken]);
-      const body = yield* gmailGet(
-        client,
-        accessToken,
-        "/labels",
-        params,
-        LabelList,
-        new GmailAccessError({ message: gmailAccessMessages.requestFailed }),
+    const found = yield* Stream.runCollect(
+      Stream.paginate(firstPage, (state) =>
+        Effect.gen(function* () {
+          if (state.page >= maxPages) return yield* Effect.fail(pageLimit());
+          const params: Query = [];
+          if (state.token !== null) params.push(["pageToken", state.token]);
+          const body = yield* gmailGet(client, "/labels", params, LabelList, requestFailed());
+          const match = body.labels?.find((item) => item.name === label);
+          const next = nextToken(body.nextPageToken);
+          const stop = match !== undefined || next === null;
+          return [
+            match === undefined ? [] : [match.id],
+            stop ? Option.none() : nextPage(next, state.page + 1),
+          ] as const;
+        }),
+      ),
+    );
+    const id = found[0];
+    if (id === undefined) {
+      return yield* Effect.fail(
+        new GmailAccessError({ message: gmailAccessMessages.labelMissing }),
       );
-      const found = body.labels?.find((item) => item.name === label);
-      if (found !== undefined) return found.id;
-      pageToken = nextToken(body.nextPageToken);
-      if (pageToken === null) {
-        return yield* Effect.fail(
-          new GmailAccessError({ message: gmailAccessMessages.labelMissing }),
-        );
-      }
     }
-    return yield* Effect.fail(new GmailAccessError({ message: gmailAccessMessages.pageLimit }));
+    return id;
   });
 
-const listMessageIds = (
-  client: HttpClient.HttpClient,
-  accessToken: Redacted.Redacted<string>,
-  labelId: string,
-) =>
+const listMessageIds = (client: HttpClient.HttpClient, labelId: string) =>
   Effect.gen(function* () {
-    const ids: Array<string> = [];
-    let pageToken: string | null = null;
-    for (let page = 0; page < maxPages; page++) {
+    const pages = yield* paginate((pageToken) => {
       const params: Query = [
         ["labelIds", labelId],
         ["maxResults", "100"],
       ];
       if (pageToken !== null) params.push(["pageToken", pageToken]);
-      const body = yield* gmailGet(
-        client,
-        accessToken,
-        "/messages",
-        params,
-        MessageList,
-        new GmailAccessError({ message: gmailAccessMessages.requestFailed }),
+      return gmailGet(client, "/messages", params, MessageList, requestFailed()).pipe(
+        Effect.map((body) => ({ value: body.messages ?? [], nextPageToken: body.nextPageToken })),
       );
-      for (const message of body.messages ?? []) {
+    });
+    const ids: Array<string> = [];
+    for (const messages of pages) {
+      for (const message of messages) {
         if (!ids.includes(message.id)) ids.push(message.id);
       }
-      pageToken = nextToken(body.nextPageToken);
-      if (pageToken === null) return ids;
     }
-    return yield* Effect.fail(new GmailAccessError({ message: gmailAccessMessages.pageLimit }));
+    return ids;
   });
 
-const listHistory = (
-  client: HttpClient.HttpClient,
-  accessToken: Redacted.Redacted<string>,
-  labelId: string,
-  cursor: string,
-) =>
+const listHistory = (client: HttpClient.HttpClient, labelId: string, cursor: string) =>
   Effect.gen(function* () {
-    const ids = new Set<string>();
-    let pageToken: string | null = null;
-    let nextCursor: string | undefined;
-    for (let page = 0; page < maxPages; page++) {
+    const pages = yield* paginate((pageToken) => {
       const params: Query = [
         ["startHistoryId", cursor],
         ["labelId", labelId],
@@ -566,14 +504,13 @@ const listHistory = (
         ["maxResults", "100"],
       ];
       if (pageToken !== null) params.push(["pageToken", pageToken]);
-      const body = yield* gmailGet(
-        client,
-        accessToken,
-        "/history",
-        params,
-        HistoryList,
-        new GmailHistoryExpired(),
+      return gmailGet(client, "/history", params, HistoryList, new GmailHistoryExpired()).pipe(
+        Effect.map((body) => ({ value: body, nextPageToken: body.nextPageToken })),
       );
+    });
+    const ids = new Set<string>();
+    let nextCursor: string | undefined;
+    for (const body of pages) {
       const historyId = body.historyId?.trim() ?? "";
       if (historyId !== "") nextCursor = historyId;
       for (const record of body.history ?? []) {
@@ -584,30 +521,17 @@ const listHistory = (
           if (added.labelIds?.includes(labelId) === true) ids.add(added.message.id);
         }
       }
-      pageToken = nextToken(body.nextPageToken);
-      if (pageToken === null) {
-        if (nextCursor === undefined) {
-          return yield* Effect.fail(
-            new GmailAccessError({ message: gmailAccessMessages.unreadable }),
-          );
-        }
-        return { ids: [...ids], cursor: nextCursor };
-      }
     }
-    return yield* Effect.fail(new GmailAccessError({ message: gmailAccessMessages.pageLimit }));
+    if (nextCursor === undefined) {
+      return yield* Effect.fail(new GmailAccessError({ message: gmailAccessMessages.unreadable }));
+    }
+    return { ids: [...ids], cursor: nextCursor };
   });
 
-const readMessage = (
-  client: HttpClient.HttpClient,
-  accessToken: Redacted.Redacted<string>,
-  labelId: string,
-  label: string,
-  id: string,
-) =>
+const readMessage = (client: HttpClient.HttpClient, labelId: string, label: string, id: string) =>
   Effect.gen(function* () {
     const body = yield* gmailGet(
       client,
-      accessToken,
       `/messages/${encodeURIComponent(id)}`,
       [
         ["format", "metadata"],
@@ -636,7 +560,6 @@ const messageConcurrency = 4;
 
 const readMessages = (
   client: HttpClient.HttpClient,
-  accessToken: Redacted.Redacted<string>,
   labelId: string,
   label: string,
   ids: ReadonlyArray<string>,
@@ -645,11 +568,9 @@ const readMessages = (
   Effect.gen(function* () {
     const known = new Set(knownIds);
     const pending = ids.filter((id) => !known.has(id));
-    const loaded = yield* Effect.forEach(
-      pending,
-      (id) => readMessage(client, accessToken, labelId, label, id),
-      { concurrency: messageConcurrency },
-    );
+    const loaded = yield* Effect.forEach(pending, (id) => readMessage(client, labelId, label, id), {
+      concurrency: messageConcurrency,
+    });
     const messages: Array<GmailMessage> = [];
     for (const message of loaded) {
       if (message !== null) messages.push(message);
@@ -659,65 +580,63 @@ const readMessages = (
 
 const listLabel = (
   client: HttpClient.HttpClient,
-  accessToken: Redacted.Redacted<string>,
   labelId: string,
   label: string,
   knownIds: ReadonlyArray<string>,
 ) =>
   Effect.gen(function* () {
-    const profile = yield* gmailGet(
-      client,
-      accessToken,
-      "/profile",
-      [],
-      Profile,
-      new GmailAccessError({ message: gmailAccessMessages.requestFailed }),
-    );
-    const ids = yield* listMessageIds(client, accessToken, labelId);
-    const messages = yield* readMessages(client, accessToken, labelId, label, ids, knownIds);
+    const profile = yield* gmailGet(client, "/profile", [], Profile, requestFailed());
+    const ids = yield* listMessageIds(client, labelId);
+    const messages = yield* readMessages(client, labelId, label, ids, knownIds);
     return { messages, cursor: profile.historyId, notice: null };
   });
 
 const fetchLabeled = (
-  client: HttpClient.HttpClient,
-  settings: GmailSettingsShape,
+  http: HttpClient.HttpClient,
+  accessToken: Effect.Effect<
+    Redacted.Redacted<string>,
+    GmailCredentialsError | GmailAccessError | GmailRateLimited
+  >,
   input: GmailFetchInput,
 ) =>
   Effect.gen(function* () {
-    const accessToken = yield* exchangeToken(client, settings);
-    const labelId = yield* findLabelId(client, accessToken, input.label);
+    const token = yield* accessToken;
+    const client = http.pipe(
+      HttpClient.mapRequest(HttpClientRequest.prependUrl(gmailRoot)),
+      HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
+    );
+    const labelId = yield* findLabelId(client, input.label);
     const cursor = input.cursor?.trim() ?? "";
     if (cursor === "") {
-      return yield* listLabel(client, accessToken, labelId, input.label, input.knownIds);
+      return yield* listLabel(client, labelId, input.label, input.knownIds);
     }
-    return yield* Effect.gen(function* () {
-      const history = yield* listHistory(client, accessToken, labelId, cursor);
-      const messages = yield* readMessages(
-        client,
-        accessToken,
-        labelId,
-        input.label,
-        history.ids,
-        input.knownIds,
-      );
-      return { messages, cursor: history.cursor, notice: null };
-    }).pipe(
+    return yield* listHistory(client, labelId, cursor).pipe(
+      Effect.flatMap((history) =>
+        readMessages(client, labelId, input.label, history.ids, input.knownIds).pipe(
+          Effect.map((messages) => ({ messages, cursor: history.cursor, notice: null })),
+        ),
+      ),
       Effect.catchTag("GmailHistoryExpired", () =>
-        listLabel(client, accessToken, labelId, input.label, input.knownIds).pipe(
+        listLabel(client, labelId, input.label, input.knownIds).pipe(
           Effect.map((page) => ({ ...page, notice: gmailAccessMessages.historyRelisted })),
         ),
       ),
     );
   });
 
-/** Live Gmail API. Each fetch exchanges the refresh token and does not store it. */
+/** Live Gmail API. The access token is cached; the refresh token is not stored. */
 export const GmailClientLive = Layer.effect(
   GmailClient,
   Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient;
-    const settings = yield* GmailSettings;
+    const http = yield* HttpClient.HttpClient;
+    const provider = yield* ConfigProvider.ConfigProvider;
+    const timed = http.pipe(HttpClient.timeout(requestTimeout), HttpClient.filterStatusOk);
+    const accessToken = yield* exchangeToken(timed).pipe(
+      Effect.provideService(ConfigProvider.ConfigProvider, provider),
+      Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? accessTokenTtl : 0)),
+    );
     return {
-      fetchLabeled: (input) => fetchLabeled(client, settings, input),
+      fetchLabeled: (input) => fetchLabeled(timed, accessToken, input),
     };
   }),
 );

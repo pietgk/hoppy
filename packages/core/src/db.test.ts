@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-node";
 import { it } from "@effect/vitest";
 import { BoardColumn, v1BoardColumns } from "@hoppy/shared";
-import { ConfigProvider, Effect, Schema } from "effect";
+import { ConfigProvider, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { CoreDbLive, coreMigrations } from "./db.ts";
 
@@ -32,7 +32,7 @@ const openLive = (filename: string) =>
   }).pipe(
     Effect.provide(CoreDbLive),
     Effect.provide(
-      ConfigProvider.layer(ConfigProvider.fromUnknown({ HOPPY_CORE_DB_PATH: filename })),
+      ConfigProvider.layer(ConfigProvider.fromEnvRecord({ HOPPY_CORE_DB_PATH: filename })),
     ),
   );
 
@@ -114,49 +114,52 @@ const migrationRows = (filename: string) =>
     }),
   );
 
-it.effect("a fresh in-memory core.db migrates to the latest schema", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const tables = yield* Schema.decodeUnknownEffect(Schema.Array(NameRow))(
-      yield* sql`
+const memoryDb = CoreDbLive.pipe(
+  Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({}))),
+);
+
+it.layer(memoryDb)((it) => {
+  it.effect("a fresh in-memory core.db migrates to the latest schema", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const tables = yield* Schema.decodeUnknownEffect(Schema.Array(NameRow))(
+        yield* sql`
         SELECT name FROM sqlite_master
         WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
         ORDER BY name
       `,
-    );
-    assert.deepStrictEqual(
-      tables.map((row) => row.name),
-      [
-        "board_card",
-        "board_column",
-        "dispatch_rule",
-        "duty_bot",
-        "effect_sql_migrations",
-        "intake_event",
-        "intake_item",
-      ],
-    );
-    const migrations = yield* Schema.decodeUnknownEffect(Schema.Array(MigrationRow))(
-      yield* sql`
+      );
+      assert.deepStrictEqual(
+        tables.map((row) => row.name),
+        [
+          "board_card",
+          "board_column",
+          "dispatch_rule",
+          "duty_bot",
+          "effect_sql_migrations",
+          "intake_event",
+          "intake_item",
+        ],
+      );
+      const migrations = yield* Schema.decodeUnknownEffect(Schema.Array(MigrationRow))(
+        yield* sql`
         SELECT migration_id AS migrationId, name
         FROM effect_sql_migrations
         ORDER BY migration_id
       `,
-    );
-    assert.deepStrictEqual(migrations, recordedMigrations(coreMigrations));
-    const columns = yield* Schema.decodeUnknownEffect(Schema.Array(BoardColumn))(
-      yield* sql`
+      );
+      assert.deepStrictEqual(migrations, recordedMigrations(coreMigrations));
+      const columns = yield* Schema.decodeUnknownEffect(Schema.Array(BoardColumn))(
+        yield* sql`
         SELECT id, name, sort_order AS sortOrder, maps_to_status AS mapsToStatus
         FROM board_column
         ORDER BY sort_order
       `,
-    );
-    assert.deepStrictEqual(columns, v1BoardColumns);
-  }).pipe(
-    Effect.provide(CoreDbLive),
-    Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({}))),
-  ),
-);
+      );
+      assert.deepStrictEqual(columns, v1BoardColumns);
+    }),
+  );
+});
 
 it.effect("a file-backed core.db migrated twice is a no-op", () =>
   Effect.gen(function* () {

@@ -2,11 +2,13 @@
 
 Status: accepted
 
+Amended by [ADR 0008](0008-effect-conventions.md). Gmail settings are Effect `Config`. The label is read when the intake source layer is built. A successful access token is cached in memory. Tests use a scripted `HttpClient`.
+
 ## Decision
 
-The Gmail intake source reads messages for one label through a `GmailClient` service. The live layer exchanges `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, and `GMAIL_REFRESH_TOKEN` for an access token and calls the Gmail API. Tests provide an in-memory layer. `pnpm check` does not open a network connection and does not need those variables.
+The Gmail intake source reads messages for one label through a `GmailClient` service. `GmailConfig` reads `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, and `GMAIL_REFRESH_TOKEN` with `Config.Redacted`, and exchanges them for an access token when the cache is empty. The live layer calls the Gmail API. Tests supply config with `ConfigProvider.fromEnvRecord` and a scripted `HttpClient`. `pnpm check` does not open a network connection and does not need those variables.
 
-`GMAIL_LABEL_IN` (default `Hoppy/In`) is read when `GmailSettingsLive` is built, which is when Hoppy intake starts. It is not read again on each fetch. The three credential variables are read on each fetch. `intake_source.config` stays `{}`.
+`GMAIL_LABEL_IN` (default `Hoppy/In`) is read when the intake source layer is built, which is when Hoppy intake starts. A blank value uses the default. It is not read again on each fetch. Credentials are read when an access token is requested. A successful token is cached for 45 minutes and is not stored. A failed exchange is not cached. `intake_source.config` stays `{}`.
 
 `fetch_cursor.cursor` for this intake source is the mailbox `historyId`. The first fetch lists messages with the label and stores the profile `historyId` taken before that list. A later fetch calls `users.history.list` with that id and with `labelId` set to the resolved label, and does not replay earlier messages. When Gmail returns 404 for that history id, the fetch lists the label again, stores the new profile `historyId`, and writes `last_error` with the fixed note `Gmail history cursor expired; listed the label again`. The client does not follow redirects.
 

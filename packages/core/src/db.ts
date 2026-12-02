@@ -80,15 +80,16 @@ export const coreMigrations: Record<string, Effect.Effect<void, SqlError, SqlCli
   "0001_initial": migration0001Initial,
 };
 
+/** Path to core.db. Missing values use an in-memory database. */
+export const DbConfig = Config.String("HOPPY_CORE_DB_PATH").pipe(Config.withDefault(":memory:"));
+
 /**
  * Opens core.db and applies its migrations before the client is used.
  * Hoppy intake must not use this layer.
  */
 export const CoreDbLive = Layer.unwrap(
   Effect.gen(function* () {
-    const filename = yield* Config.String("HOPPY_CORE_DB_PATH").pipe(
-      Config.withDefault(":memory:"),
-    );
+    const filename = yield* DbConfig;
     const sqlite = SqliteClient.layer({
       filename,
       disableWAL: filename === ":memory:",
