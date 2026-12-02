@@ -1,24 +1,30 @@
 import { Board } from "@hoppy/shared";
-import { Schema } from "effect";
-import { UiSchema } from "effect/ui";
+import { Effect, Layer, Schema } from "effect";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { initialHoppyModel, updateHoppy } from "./model.ts";
+import { CoreBoardClient, CoreBoardClientEmpty } from "./board-client.ts";
+import { BoardColumn } from "./board-column.ts";
+import { type HoppyLoad, initialHoppyModel, updateHoppy } from "./model.ts";
 
 export const HoppyMessage = UiSchema.TaggedEnum({
   ShowedBoard: {},
   ShowedDigest: {},
   ShowedPipeline: {},
+  BoardLoaded: { board: Board },
+  BoardLoadFailed: { message: Schema.String },
 });
 
 const HoppyModelSchema = Schema.Struct({
   tab: Schema.Literals(["board", "digest", "pipeline"]),
   board: Board,
+  load: Schema.Literals(["pending", "ready", "failed"]),
+  error: Schema.NullOr(Schema.String),
 });
 
 const kangarooPath =
   "M38 9 L37 3 L40 8 L42 3 L42 10 Q47 13 48 17 Q46 19 42 18 Q40 21 40 24 Q44 26 45 29 L43 30 Q41 28 39 28 Q42 34 40 41 Q37 46 38 50 L46 55 L46 57 L34 57 Q31 53 30 49 Q22 52 8 58 Q18 50 25 44 Q27 34 31 27 Q34 20 36 15 Q35 11 38 9 Z";
 
-const kangaroo = (h: Html.H<typeof HoppyMessage.Type>, gradientId: string) =>
+const kangaroo = <Message>(h: Html.H<Message>, gradientId: string) =>
   h.svg
     .attr("viewBox", "0 0 64 64")
     .attr("role", "img")
@@ -63,27 +69,161 @@ const kangaroo = (h: Html.H<typeof HoppyMessage.Type>, gradientId: string) =>
         .attr("stroke-linecap", "round"),
     );
 
-const columnClass = (name: string): string => {
-  if (name === "Needs-you") return "column needs";
-  if (name === "Handled") return "column handled";
-  return "column new";
-};
+export const HoppyTabsMessage = UiSchema.TaggedEnum({
+  ShowedBoard: {},
+  ShowedDigest: {},
+  ShowedPipeline: {},
+});
 
-export const HoppyBoard = Html.component({
+/** The tab bar. A click emits the tab the parent should show. */
+export const HoppyTabs = Html.component({
+  name: "HoppyTabs",
+  props: Schema.Struct({
+    tab: Schema.Literals(["board", "digest", "pipeline"]),
+  }),
+  model: Schema.Struct({}),
+  message: HoppyTabsMessage,
+  events: HoppyTabsMessage,
+}).make({
+  init: () => ({}),
+  update: {
+    ShowedBoard: ($) => $.emit(HoppyTabsMessage.ShowedBoard()),
+    ShowedDigest: ($) => $.emit(HoppyTabsMessage.ShowedDigest()),
+    ShowedPipeline: ($) => $.emit(HoppyTabsMessage.ShowedPipeline()),
+  },
+  view: (h) =>
+    h.nav.class("tabs").children(
+      h.button
+        .class(h.props.tab === "board" ? "on main" : "")
+        .on("click", HoppyTabsMessage.ShowedBoard())
+        .children("Hoppy board"),
+      h.button
+        .class(h.props.tab === "digest" ? "on" : "")
+        .on("click", HoppyTabsMessage.ShowedDigest())
+        .children("Digest"),
+      h.button
+        .class(h.props.tab === "pipeline" ? "on" : "")
+        .on("click", HoppyTabsMessage.ShowedPipeline())
+        .children("Pipeline flow"),
+    ),
+});
+
+const placeholder = (title: string, body: string) =>
+  Html.component({
+    name: title,
+    model: Schema.Struct({}),
+    message: Schema.Never,
+  }).make({
+    init: () => ({}),
+    update: ($) => $.model,
+    view: (h) =>
+      h.section
+        .class("placeholder")
+        .children(h.h2.children(title), h.p.class("muted").children(body)),
+  });
+
+/** Digest stays a placeholder tab. */
+export const Digest = placeholder(
+  "Digest",
+  "Placeholder. The Digest tab is out of scope for the v1 milestone.",
+);
+
+/** Pipeline flow stays a placeholder tab. */
+export const PipelineFlow = placeholder(
+  "Pipeline flow",
+  "Placeholder. The Pipeline flow tab is out of scope for the v1 milestone.",
+);
+
+const boardViewProps = Schema.Struct({
+  board: Board,
+  load: Schema.Literals(["pending", "ready", "failed"]),
+  error: Schema.NullOr(Schema.String),
+});
+
+/** The Hoppy board pane: loading, a fetch failure, or the board columns. */
+export const HoppyBoardView = Html.component({
+  name: "HoppyBoardView",
+  props: boardViewProps,
+  model: Schema.Struct({}),
+  message: Schema.Never,
+}).make({
+  init: () => ({}),
+  update: ($) => $.model,
+  view: (h) =>
+    h.section.children(
+      h.div
+        .class("hero")
+        .children(
+          kangaroo(h, "hoppy-roo-mini"),
+          h.div.children(
+            h.strong.children("Hoppy board"),
+            h.p
+              .class("muted")
+              .children("Every intake by status. Clear Needs-you and the day is done."),
+          ),
+        ),
+      h.props.load === "pending"
+        ? h.p.attr("role", "status").children("Loading the Hoppy board…")
+        : h.props.load === "failed"
+          ? h.p
+              .attr("role", "alert")
+              .children(h.props.error ?? "The Hoppy board could not be loaded")
+          : h.div.class("board").children(
+              ...h.props.board.columns.map((column) =>
+                BoardColumn(h, {
+                  key: column.id,
+                  props: {
+                    column,
+                    cards: h.props.board.cards.filter((card) => card.columnId === column.id),
+                  },
+                }),
+              ),
+            ),
+    ),
+});
+
+/**
+ * Asks the board client for the Hoppy board. The body returns a message, so
+ * `update` stays a pure model change.
+ */
+class LoadBoard extends Command.Service<LoadBoard>()("@hoppy/ui/LoadBoard", {
+  success: HoppyMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* CoreBoardClient;
+      return () =>
+        client.loadBoard().pipe(
+          Effect.match({
+            onSuccess: (board) => HoppyMessage.BoardLoaded({ board }),
+            onFailure: (error) => HoppyMessage.BoardLoadFailed({ message: error.message }),
+          }),
+        );
+    }),
+  );
+}
+
+export { LoadBoard };
+
+const showBoard = (load: HoppyLoad, error: string | null, board: typeof Board.Type) => ({
+  board,
+  load,
+  error,
+});
+
+/** The board without its client, so a Play can provide a test one. */
+export const HoppyBoardNoDeps = Html.component({
   name: "HoppyBoard",
   model: HoppyModelSchema,
   message: HoppyMessage,
 }).make({
-  init: () => initialHoppyModel(),
-  update: ($, message) => {
-    switch (message._tag) {
-      case "ShowedBoard":
-        return updateHoppy($.model, { _tag: "ShowedBoard" });
-      case "ShowedDigest":
-        return updateHoppy($.model, { _tag: "ShowedDigest" });
-      case "ShowedPipeline":
-        return updateHoppy($.model, { _tag: "ShowedPipeline" });
-    }
+  init: ($) => $.set(initialHoppyModel()).run(LoadBoard.make()),
+  update: {
+    ShowedBoard: ($) => updateHoppy($.model, { _tag: "ShowedBoard" }),
+    ShowedDigest: ($) => updateHoppy($.model, { _tag: "ShowedDigest" }),
+    ShowedPipeline: ($) => updateHoppy($.model, { _tag: "ShowedPipeline" }),
+    BoardLoaded: ($, { board }) => updateHoppy($.model, { _tag: "BoardLoaded", board }),
+    BoardLoadFailed: ($, { message }) => updateHoppy($.model, { _tag: "BoardLoadFailed", message }),
   },
   view: (h, model) =>
     h.div.class("app").children(
@@ -96,70 +236,19 @@ export const HoppyBoard = Html.component({
             h.p.class("muted").children("One intake inbox. The board shows what needs the user."),
           ),
         ),
-      h.nav.class("tabs").children(
-        h.button
-          .class(model.tab === "board" ? "on main" : "")
-          .on("click", HoppyMessage.ShowedBoard())
-          .children("Hoppy board"),
-        h.button
-          .class(model.tab === "digest" ? "on" : "")
-          .on("click", HoppyMessage.ShowedDigest())
-          .children("Digest"),
-        h.button
-          .class(model.tab === "pipeline" ? "on" : "")
-          .on("click", HoppyMessage.ShowedPipeline())
-          .children("Pipeline flow"),
-      ),
+      HoppyTabs(h, {
+        props: { tab: model.tab },
+        onEmit: {
+          ShowedBoard: () => HoppyMessage.ShowedBoard(),
+          ShowedDigest: () => HoppyMessage.ShowedDigest(),
+          ShowedPipeline: () => HoppyMessage.ShowedPipeline(),
+        },
+      }),
       model.tab === "board"
-        ? h.section.children(
-            h.div
-              .class("hero")
-              .children(
-                kangaroo(h, "hoppy-roo-mini"),
-                h.div.children(
-                  h.strong.children("Hoppy board"),
-                  h.p
-                    .class("muted")
-                    .children("Every intake by status. Clear Needs-you and the day is done."),
-                ),
-              ),
-            h.div.class("board").children(
-              ...model.board.columns.map((column) => {
-                const cards = model.board.cards.filter((card) => card.columnId === column.id);
-                return h.div
-                  .class(columnClass(column.name))
-                  .children(
-                    h.h2.children(column.name, h.span.children(String(cards.length))),
-                    cards.length === 0
-                      ? h.p.class("muted").children("Nothing here")
-                      : h.div.children(
-                          ...cards.map((card) =>
-                            h.article.class("card").children(h.strong.children(card.title)),
-                          ),
-                        ),
-                  );
-              }),
-            ),
-          )
+        ? HoppyBoardView(h, { props: showBoard(model.load, model.error, model.board) })
         : model.tab === "digest"
-          ? h.section
-              .class("placeholder")
-              .children(
-                h.h2.children("Digest"),
-                h.p
-                  .class("muted")
-                  .children("Placeholder. The Digest tab is out of scope for the v1 milestone."),
-              )
-          : h.section
-              .class("placeholder")
-              .children(
-                h.h2.children("Pipeline flow"),
-                h.p
-                  .class("muted")
-                  .children(
-                    "Placeholder. The Pipeline flow tab is out of scope for the v1 milestone.",
-                  ),
-              ),
+          ? Digest(h, {})
+          : PipelineFlow(h, {}),
       h.section
         .class("questions")
         .children(
@@ -186,3 +275,8 @@ export const HoppyBoard = Html.component({
         ),
     ),
 });
+
+/** Provides the empty board client. The dev page uses this until a browser transport exists. */
+export const HoppyBoard = HoppyBoardNoDeps.pipe(
+  Component.provide(LoadBoard.layer.pipe(Layer.provide(CoreBoardClientEmpty))),
+);

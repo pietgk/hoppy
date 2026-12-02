@@ -1,4 +1,4 @@
-import { Board } from "@hoppy/shared";
+import { Board, emptyV1Board } from "@hoppy/shared";
 import { Context, Effect, Layer, Schema } from "effect";
 import { McpClient } from "effect/ai";
 
@@ -28,6 +28,14 @@ export class CoreBoardClient extends Context.Service<
     readonly loadBoard: () => Effect.Effect<typeof Board.Type, CoreBoardError>;
   }
 >()("@hoppy/ui/CoreBoardClient") {}
+
+/**
+ * The browser page has no transport to Hoppy core yet, so the mounted board
+ * loads the empty v1 board. Cases and Plays pass their own client.
+ */
+export const CoreBoardClientEmpty = Layer.succeed(CoreBoardClient, {
+  loadBoard: () => Effect.succeed(emptyV1Board),
+});
 
 export const CoreBoardClientLive = Layer.effect(
   CoreBoardClient,

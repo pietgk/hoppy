@@ -5,6 +5,7 @@ catalog:
   effect: 4.2.0
   "@effect/platform-node": 4.2.0
   "@effect/sql-sqlite-node": 4.2.0
+  "@effect/ui-devtools": 4.2.0
   "@effect/vitest": 4.2.0
   typescript: 5.9.3
   vitest: 5.1.2
@@ -13,6 +14,7 @@ minimumReleaseAgeExclude:
   - "@effect/platform-node-shared@4.2.0"
   - "@effect/platform-node@4.2.0"
   - "@effect/sql-sqlite-node@4.2.0"
+  - "@effect/ui-devtools@4.2.0"
   - "@effect/vitest@4.2.0"
   - effect@4.2.0
 

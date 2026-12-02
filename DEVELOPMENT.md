@@ -46,6 +46,25 @@ pnpm check
 
 `pnpm install` sets a pre-commit hook that runs gitleaks. Install gitleaks first or the hook will refuse the commit. CI runs the same secret scan.
 
+## Effect UI devtools
+
+The Hoppy board dev page runs the Effect UI DevTools overlay and a workbench of Cases. Both exist only while `vite dev` is running. A production build does not include them.
+
+```bash
+pnpm --filter @hoppy/ui dev
+```
+
+Open the URL Vite prints. The overlay starts as a button in the bottom-right corner of the page. Open it to see the component instance tree, the message timeline, Pick, and time travel. On the Hoppy board tab the tree is the Hoppy board, then each board column, then each board card.
+
+The workbench is a page on that same dev server. `/__workbench` lists the Cases. A case is one named state of the Hoppy board, using placeholder board cards only:
+
+| Case                                       | Page                                   |
+| ------------------------------------------ | -------------------------------------- |
+| Empty Hoppy board                          | `/__workbench/HoppyBoard/empty`        |
+| Board cards in New, Needs-you, and Handled | `/__workbench/HoppyBoard/withCards`    |
+| Digest tab                                 | `/__workbench/HoppyBoard/digest`       |
+| Fetch failure                              | `/__workbench/HoppyBoard/fetchFailure` |
+
 ## Gmail intake source
 
 Hoppy intake fetches one Gmail label into `intake.db`. Copy `.env.example` to `.env` and fill the values on your machine. `.env` is gitignored. Do not commit tokens or mailbox contents.
