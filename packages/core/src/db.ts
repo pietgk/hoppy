@@ -1,4 +1,4 @@
-import { SqliteClient } from "@effect/sql-sqlite-node";
+import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-node";
 import { v1BoardColumns } from "@hoppy/shared";
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
@@ -8,7 +8,7 @@ export class CoreSchema extends Context.Service<CoreSchema, { readonly ready: tr
   "@hoppy/core/CoreSchema",
 ) {}
 
-const migrate = Effect.gen(function* () {
+const migration0001Initial = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`
     CREATE TABLE IF NOT EXISTS intake_item (
@@ -74,6 +74,20 @@ const migrate = Effect.gen(function* () {
       VALUES (${column.id}, ${column.name}, ${column.sortOrder}, ${column.mapsToStatus})
     `;
   }
+}).pipe(Effect.asVoid);
+
+/**
+ * Ordered migrations for core.db. Keys are `<id>_<name>`.
+ * `0001_initial` is the current schema and the v1 board column seed.
+ */
+export const coreMigrations: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>> = {
+  "0001_initial": migration0001Initial,
+};
+
+const migrate = Effect.gen(function* () {
+  yield* SqliteMigrator.run({
+    loader: SqliteMigrator.fromRecord(coreMigrations),
+  });
   return { ready: true as const };
 });
 

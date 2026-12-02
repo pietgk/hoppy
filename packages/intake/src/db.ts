@@ -1,4 +1,4 @@
-import { SqliteClient } from "@effect/sql-sqlite-node";
+import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-node";
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 
@@ -7,7 +7,7 @@ export class IntakeSchema extends Context.Service<IntakeSchema, { readonly ready
   "@hoppy/intake/IntakeSchema",
 ) {}
 
-const migrate = Effect.gen(function* () {
+const migration0001Initial = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`
     CREATE TABLE IF NOT EXISTS intake_source (
@@ -60,6 +60,20 @@ const migrate = Effect.gen(function* () {
     INSERT OR IGNORE INTO intake_source (id, type, config, enabled)
     VALUES ('src_gmail', 'gmail', '{}', 1)
   `;
+}).pipe(Effect.asVoid);
+
+/**
+ * Ordered migrations for intake.db. Keys are `<id>_<name>`.
+ * `0001_initial` is the current schema and the Gmail intake source seed.
+ */
+export const intakeMigrations: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>> = {
+  "0001_initial": migration0001Initial,
+};
+
+const migrate = Effect.gen(function* () {
+  yield* SqliteMigrator.run({
+    loader: SqliteMigrator.fromRecord(intakeMigrations),
+  });
   return { ready: true as const };
 });
 

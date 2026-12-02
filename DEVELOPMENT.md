@@ -10,6 +10,21 @@ Names come from [docs/glossary.md](docs/glossary.md). If a change needs a term t
 
 Accepted decisions are ADRs in [docs/decisions](docs/decisions). Chat is not the record. If a pull request depends on a new decision, add the ADR in that pull request.
 
+## Schema migrations
+
+Hoppy core owns the migrations for `core.db`. Hoppy intake owns the migrations for `intake.db`. Each server migrates only its own database. The decision is [ADR 0007](docs/decisions/0007-schema-migrations.md).
+
+`SqliteMigrator` from `@effect/sql-sqlite-node` runs the Effect SQL `Migrator` (`effect/sql/Migrator`) on the sqlite-node client. Applied ids are stored in `effect_sql_migrations` in that database. A later startup skips ids that are already recorded.
+
+`0001_initial` in `packages/core/src/db.ts` and `packages/intake/src/db.ts` is the schema and seeds that previously ran on every startup: the v1 board columns in Hoppy core, and the Gmail intake source row in Hoppy intake. A fresh database still ends with that schema and those seeds.
+
+To add a migration:
+
+1. Open the migration record in the server that owns the database (`coreMigrations` or `intakeMigrations`).
+2. Add the next key, `"0002_short_name"`. The number is the id. The text after the underscore is the name. Ids are applied in order and are not reused.
+3. Set the value to an Effect that uses `SqlClient` and changes the schema (a new table, a new column, or a backfill). The migrator runs it once, in a transaction.
+4. Leave the other server's record unchanged. Once a file-backed database has applied a migration, the next schema change is a new id. Change `0001_initial` only when no database you need to keep has been migrated.
+
 ## Backlog and review
 
 Issues are the backlog. The user reviews and merges. Do not merge your own pull request as part of opening it.
