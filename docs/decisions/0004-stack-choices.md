@@ -25,6 +25,6 @@ Packages are `@hoppy/shared`, `@hoppy/core`, `@hoppy/intake`, and `@hoppy/ui`. T
 
 - `@effect/ui` is a public preview. Move to the npm release when one exists, and keep the commit pin until then.
 - The browser page mounts the board with an empty v1 board. `CoreBoardClient` reads Hoppy core over stdio from Node (covered by the smoke test). A browser transport is not wired yet.
-- `get_intake`, `request_writeback`, `move_card`, and `get_card` are not registered yet. `list_board` and `list_new_intakes` are.
+- `get_intake`, `request_writeback`, `ack_intakes`, `move_card`, and `get_card` are not registered yet. `list_board` and `list_new_intakes` are. `ack_intakes` is the acknowledgement in [ADR 0006](0006-intake-to-core-handoff.md).
 - The intake-status transition table in `@hoppy/shared` is the skeleton rule the property tests lock. Revisit it when `move_card` is implemented. It is not a separate product decision.
 - Digest and Pipeline are placeholder tabs. The v1 board is three columns (New, Needs-you, Handled). The mockup's extra columns are exploratory.
