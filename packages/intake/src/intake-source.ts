@@ -56,13 +56,16 @@ const toIntakeSourceError = (error: unknown): IntakeSourceError => {
   if (error._tag === "GmailAccessError" && typeof error.message === "string") {
     return new IntakeSourceError({ reason: "access", message: error.message });
   }
-  if (error._tag === "GmailRateLimitError") {
+  if (error._tag === "GmailRateLimited") {
     return new IntakeSourceError({
       reason: "rate-limit",
-      message:
-        error.reason === "quota"
-          ? gmailAccessMessages.rateLimited
-          : gmailAccessMessages.unavailable,
+      message: gmailAccessMessages.rateLimited,
+    });
+  }
+  if (error._tag === "GmailHistoryExpired") {
+    return new IntakeSourceError({
+      reason: "access",
+      message: gmailAccessMessages.historyRelisted,
     });
   }
   return new IntakeSourceError({ reason: "persist", message: gmailPersistFailed });

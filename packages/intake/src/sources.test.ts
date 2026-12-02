@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "@effect/vitest";
 import { IntakeSources, IntakeSourcesLive } from "@hoppy/intake/sources";
-import { Effect, Layer } from "effect";
-import { makeIntakeDbLive } from "./db.ts";
+import { ConfigProvider, Effect, Layer } from "effect";
+import { IntakeDbLive } from "./db.ts";
 import {
   credentialsFrom,
   type GmailMessage,
@@ -39,7 +39,9 @@ const layer = IntakeSourcesLive.pipe(
       historyId: "100",
     }),
   ),
-  Layer.provide(makeIntakeDbLive(":memory:")),
+  Layer.provide(
+    IntakeDbLive.pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({})))),
+  ),
   Layer.provide(
     Layer.succeed(GmailSettings, {
       labelIn: "Hoppy/In",

@@ -39,7 +39,7 @@ flowchart TB
     coreDb -.->|"ids over MCP, no foreign keys"| intakeDb
 ```
 
-`core.db` holds intake items, board columns, board cards, and the append-only intake event log. `intake.db` holds intake sources, fetch cursors, raw intakes, canonical intakes, and the write-back queue. `canonical_intake.delivered_at` stays null until Hoppy core acknowledges the id. A raw intake with `canonical_id` null is waiting to become a canonical intake. `raw_intake.canonical_id`, `canonical_intake.delivered_at`, and dropping `intake_link` land in Hoppy intake migration `0002` ([ADR 0007](decisions/0007-schema-migrations.md)), not in the initial schema. `duty_bot` and `dispatch_rule` are not in the v1 schema. See [ADR 0002](decisions/0002-one-sqlite-database-per-server.md) and [ADR 0006](decisions/0006-intake-to-core-handoff.md).
+`core.db` holds intake items, board columns, board cards, and the append-only intake event log. `intake.db` holds intake sources, fetch cursors, raw intakes, canonical intakes, and the write-back queue. `canonical_intake.delivered_at` stays null until Hoppy core acknowledges the id. A raw intake with `canonical_id` null is waiting to become a canonical intake. Hoppy intake migration `0002_raw_intake_identity` adds `raw_intake.fetched_cursor`, `UNIQUE (source_id, external_id)`, `raw_intake.canonical_id`, and `canonical_intake.delivered_at`, and drops `intake_link`. `0001_initial` is frozen ([ADR 0007](decisions/0007-schema-migrations.md)). `duty_bot` and `dispatch_rule` are not in the v1 schema. See [ADR 0002](decisions/0002-one-sqlite-database-per-server.md) and [ADR 0006](decisions/0006-intake-to-core-handoff.md).
 
 Gmail labels are a view generated from Hoppy core, not the source of truth. See [ADR 0001](decisions/0001-routing-log-in-hoppy-core.md).
 
@@ -54,4 +54,4 @@ Gmail labels are a view generated from Hoppy core, not the source of truth. See 
 
 `@hoppy/shared` exports `IntakeSource` as the stored record (`id`, `type`, `enabled`). `@hoppy/intake` exports `IntakeSource` as the pluggable interface (`fetchNew`). New sources are added by implementing that interface and registering them in Hoppy intake, next to the Gmail intake source.
 
-The Gmail intake source fetches the label `Hoppy/In` (or `GMAIL_LABEL_IN`) through a `GmailClient` service and writes `raw_intake` plus `fetch_cursor`. The cursor is the Gmail history id. See [ADR 0005](decisions/0005-gmail-fetch-cursor.md). Persisted dedupe into `canonical_intake` is not part of that fetch.
+The Gmail intake source fetches the label `Hoppy/In` (or `GMAIL_LABEL_IN`) through a `GmailClient` service and writes `raw_intake` plus `fetch_cursor`. The cursor is the Gmail history id. See [ADR 0005](decisions/0005-gmail-fetch-cursor.md). Persisted dedupe into `canonical_intake`, linked by `raw_intake.canonical_id`, follows that fetch ([ADR 0006](decisions/0006-intake-to-core-handoff.md)).

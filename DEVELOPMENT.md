@@ -21,9 +21,9 @@ Hoppy core owns the migrations for `core.db`. Hoppy intake owns the migrations f
 To add a migration:
 
 1. Open the migration record in the server that owns the database (`coreMigrations` or `intakeMigrations`).
-2. Add the next key, `"0002_short_name"`. The number is the id. The text after the underscore is the name. Ids are applied in order and are not reused.
+2. Add the next key after the latest one. Hoppy intake already has `0002_raw_intake_identity`, so the next intake key is `0003_short_name`. The number is the id. The text after the underscore is the name. Ids are applied in order and are not reused.
 3. Set the value to an Effect that uses `SqlClient` and changes the schema (a new table, a new column, or a backfill). The migrator runs it once, in a transaction.
-4. Leave the other server's record unchanged. The next schema change is a new id, `0002_...`, including a change to a table `0001_initial` already creates. `0001_initial` is not edited.
+4. Leave the other server's record unchanged. A change to a table `0001_initial` already creates is still a new id. `0001_initial` is not edited.
 
 ## Backlog and review
 

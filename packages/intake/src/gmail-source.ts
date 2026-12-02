@@ -43,11 +43,8 @@ const failureNote = (error: {
   if (error._tag === "GmailCredentialsError") {
     return error.reason === "missing" ? gmailCredentialsMissing : gmailCredentialsRejected;
   }
-  if (error._tag === "GmailRateLimitError") {
-    return error.reason === "quota"
-      ? gmailAccessMessages.rateLimited
-      : gmailAccessMessages.unavailable;
-  }
+  if (error._tag === "GmailRateLimited") return gmailAccessMessages.rateLimited;
+  if (error._tag === "GmailHistoryExpired") return gmailAccessMessages.historyRelisted;
   return undefined;
 };
 
@@ -71,7 +68,14 @@ export const fetchGmailNew = (
   Effect.gen(function* () {
     const normalized = cursor === null || cursor.trim() === "" ? null : cursor.trim();
     const label = settings.labelIn;
-    const page = yield* gmail.fetchLabeled({ label, cursor: normalized });
+    const KnownId = Schema.Struct({ external_id: Schema.String });
+    const knownIds =
+      normalized === null
+        ? []
+        : (yield* Schema.decodeUnknownEffect(Schema.Array(KnownId))(
+            yield* sql`SELECT external_id FROM raw_intake WHERE source_id = ${gmailSourceId}`,
+          )).map((row) => row.external_id);
+    const page = yield* gmail.fetchLabeled({ label, cursor: normalized, knownIds });
     if (page.cursor.trim() === "") {
       return yield* Effect.fail(new GmailAccessError({ message: gmailAccessMessages.unreadable }));
     }
@@ -87,28 +91,29 @@ export const fetchGmailNew = (
         payload: JSON.stringify(encoded),
       });
     }
-    const Existing = Schema.Struct({ external_id: Schema.String });
-    const already = yield* Schema.decodeUnknownEffect(Schema.Array(Existing))(
-      yield* sql`SELECT external_id FROM raw_intake WHERE source_id = ${gmailSourceId}`,
-    );
-    const seen = new Set(already.map((row) => row.external_id));
-    const fresh = encodedRows.filter((row) => !seen.has(row.externalId));
+    const Inserted = Schema.Struct({ external_id: Schema.String });
+    const inserted: Array<string> = [];
     yield* sql.withTransaction(
       Effect.gen(function* () {
-        for (const row of fresh) {
-          yield* sql`
-            INSERT OR IGNORE INTO raw_intake (
-              id, source_id, external_id, payload, fetched_at, fetched_cursor
-            )
-            VALUES (
-              ${newRawIntakeId()},
-              ${gmailSourceId},
-              ${row.externalId},
-              ${row.payload},
-              ${fetchedAt},
-              ${fetchedCursor}
-            )
-          `;
+        for (const row of encodedRows) {
+          const returned = yield* Schema.decodeUnknownEffect(Schema.Array(Inserted))(
+            yield* sql`
+              INSERT INTO raw_intake (
+                id, source_id, external_id, payload, fetched_at, fetched_cursor
+              )
+              VALUES (
+                ${newRawIntakeId()},
+                ${gmailSourceId},
+                ${row.externalId},
+                ${row.payload},
+                ${fetchedAt},
+                ${fetchedCursor}
+              )
+              ON CONFLICT (source_id, external_id) DO NOTHING
+              RETURNING external_id
+            `,
+          );
+          for (const item of returned) inserted.push(item.external_id);
         }
         yield* sql`
           INSERT INTO fetch_cursor (source_id, cursor, last_fetched_at, last_error)
@@ -120,10 +125,10 @@ export const fetchGmailNew = (
         `;
       }),
     );
-    return fresh.map(
-      (row): RawIntake => ({
+    return inserted.map(
+      (externalId): RawIntake => ({
         sourceType: "gmail",
-        externalId: row.externalId,
+        externalId,
       }),
     );
   }).pipe(Effect.tapError((error) => rememberFailure(sql, error)));
