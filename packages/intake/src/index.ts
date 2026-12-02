@@ -7,7 +7,6 @@ export {
   type RawIntake,
 } from "./dedupe.ts";
 export {
-  gmailIntakeSource,
   type IntakeSource,
   IntakeSourceError,
   IntakeSources,

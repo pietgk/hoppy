@@ -21,9 +21,9 @@ Hoppy core owns the migrations for `core.db`. Hoppy intake owns the migrations f
 To add a migration:
 
 1. Open the migration record in the server that owns the database (`coreMigrations` or `intakeMigrations`).
-2. Add the next key, `"0002_short_name"`. The number is the id. The text after the underscore is the name. Ids are applied in order and are not reused.
+2. Add the next key after the latest one. Hoppy intake already has `0002_raw_intake_identity`, so the next intake key is `0003_short_name`. The number is the id. The text after the underscore is the name. Ids are applied in order and are not reused.
 3. Set the value to an Effect that uses `SqlClient` and changes the schema (a new table, a new column, or a backfill). The migrator runs it once, in a transaction.
-4. Leave the other server's record unchanged. The next schema change is a new id, `0002_...`, including a change to a table `0001_initial` already creates. `0001_initial` is not edited.
+4. Leave the other server's record unchanged. A change to a table `0001_initial` already creates is still a new id. `0001_initial` is not edited.
 
 ## Backlog and review
 
@@ -43,3 +43,21 @@ pnpm check
 `pnpm check` formats nothing; it runs Biome, the TypeScript build, the test typecheck, and Vitest (property tests and the MCP smoke test). `pnpm format` writes Biome fixes.
 
 `pnpm install` sets a pre-commit hook that runs gitleaks. Install gitleaks first or the hook will refuse the commit. CI runs the same secret scan.
+
+## Gmail intake source
+
+Hoppy intake fetches one Gmail label into `intake.db`. Copy `.env.example` to `.env` and fill the values on your machine. `.env` is gitignored. Do not commit tokens or mailbox contents.
+
+| Variable              | Role                                                        |
+| --------------------- | ----------------------------------------------------------- |
+| `GMAIL_CLIENT_ID`     | OAuth client id                                             |
+| `GMAIL_CLIENT_SECRET` | OAuth client secret                                         |
+| `GMAIL_REFRESH_TOKEN` | Refresh token for the one Gmail account                     |
+| `GMAIL_LABEL_IN`      | Label to fetch. Default `Hoppy/In`. Read when intake starts |
+| `GMAIL_LABEL_HANDLED` | Reserved for label write-back. This fetch does not read it  |
+
+Create the label in Gmail before the first fetch. Create an OAuth client in Google Cloud, enable the Gmail API, and obtain a refresh token locally for the scope `https://www.googleapis.com/auth/gmail.readonly`. Put the client id, client secret, and refresh token in `.env` only.
+
+The live client exchanges the refresh token on each fetch, lists messages for that label, and stores the mailbox history id in `fetch_cursor`. The next fetch resumes from that cursor. An expired history id lists the label again and records that on `fetch_cursor`. Quota and server errors are retried; a rejected token is not. See [ADR 0005](docs/decisions/0005-gmail-fetch-cursor.md).
+
+Tests use an in-memory `GmailClient`. `pnpm check` does not call Gmail and does not need these variables. CI is the same. Without the three credential variables, `list_new_intakes` fails with a typed error and writes nothing.

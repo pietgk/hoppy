@@ -145,7 +145,6 @@ it.effect("a fresh in-memory intake.db migrates to the latest schema", () =>
         "canonical_intake",
         "effect_sql_migrations",
         "fetch_cursor",
-        "intake_link",
         "intake_source",
         "raw_intake",
         "writeback_queue",
@@ -254,5 +253,107 @@ it.effect("an intake.db at version N upgrades to N+1", () =>
     const again = yield* runMigrations(filename, withSample);
     assert.deepStrictEqual([...again], []);
     assert.equal((yield* tableNames(filename)).includes("schema_probe"), true);
+  }),
+);
+
+const ColumnRow = Schema.Struct({ name: Schema.String });
+const RawIdentityRow = Schema.Struct({
+  id: Schema.String,
+  external_id: Schema.String,
+  payload: Schema.String,
+  fetched_cursor: Schema.String,
+  canonical_id: Schema.NullOr(Schema.String),
+});
+
+it.effect("0002_raw_intake_identity upgrades a database still at 0001 and a fresh database", () =>
+  Effect.gen(function* () {
+    const filename = yield* tempDatabase;
+    const initial = intakeMigrations["0001_initial"];
+    assert.ok(initial);
+    yield* runMigrations(filename, { "0001_initial": initial });
+    assert.equal((yield* tableNames(filename)).includes("intake_link"), true);
+
+    yield* withSql(
+      filename,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO raw_intake (id, source_id, external_id, payload, fetched_at)
+          VALUES
+            ('raw_old_1', 'src_gmail', 'examplemessage1', '{"id":"examplemessage1"}', '2020-01-01T00:00:00.000Z'),
+            ('raw_old_dup', 'src_gmail', 'examplemessage1', '{"id":"dup"}', '2020-01-02T00:00:00.000Z')
+        `;
+        yield* sql`
+          INSERT INTO canonical_intake (id, dedupe_key, first_seen_at)
+          VALUES ('can_1', 'gmail-examplemessage1', '2020-01-01T00:00:00.000Z')
+        `;
+        yield* sql`
+          INSERT INTO intake_link (raw_intake_id, canonical_id)
+          VALUES ('raw_old_1', 'can_1')
+        `;
+      }),
+    );
+
+    yield* runMigrations(filename, intakeMigrations);
+    assert.equal((yield* tableNames(filename)).includes("intake_link"), false);
+
+    const upgraded = yield* withSql(
+      filename,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const columns = yield* Schema.decodeUnknownEffect(Schema.Array(ColumnRow))(
+          yield* sql`SELECT name FROM pragma_table_info('raw_intake') ORDER BY name`,
+        );
+        const canonicalColumns = yield* Schema.decodeUnknownEffect(Schema.Array(ColumnRow))(
+          yield* sql`SELECT name FROM pragma_table_info('canonical_intake') ORDER BY name`,
+        );
+        const rows = yield* Schema.decodeUnknownEffect(Schema.Array(RawIdentityRow))(
+          yield* sql`
+            SELECT id, external_id, payload, fetched_cursor, canonical_id
+            FROM raw_intake
+            ORDER BY external_id
+          `,
+        );
+        return { columns, canonicalColumns, rows };
+      }),
+    );
+    assert.deepStrictEqual(
+      upgraded.columns.map((column) => column.name),
+      ["canonical_id", "external_id", "fetched_at", "fetched_cursor", "id", "payload", "source_id"],
+    );
+    assert.equal(
+      upgraded.canonicalColumns.some((column) => column.name === "delivered_at"),
+      true,
+    );
+    assert.deepStrictEqual(upgraded.rows, [
+      {
+        id: "raw_old_1",
+        external_id: "examplemessage1",
+        payload: '{"id":"examplemessage1"}',
+        fetched_cursor: "none",
+        canonical_id: null,
+      },
+    ]);
+
+    const fresh = yield* tempDatabase;
+    yield* runMigrations(fresh, intakeMigrations);
+    assert.equal((yield* tableNames(fresh)).includes("intake_link"), false);
+    const freshColumns = yield* withSql(
+      fresh,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* Schema.decodeUnknownEffect(Schema.Array(ColumnRow))(
+          yield* sql`SELECT name FROM pragma_table_info('raw_intake') ORDER BY name`,
+        );
+      }),
+    );
+    assert.equal(
+      freshColumns.some((column) => column.name === "fetched_cursor"),
+      true,
+    );
+    assert.equal(
+      freshColumns.some((column) => column.name === "canonical_id"),
+      true,
+    );
   }),
 );

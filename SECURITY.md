@@ -12,7 +12,7 @@ This repository is public. Treat every file, commit, and pull request descriptio
 
 `.env.example` lists variable names and empty placeholders only. `.gitignore` ignores databases, env files, and common credential filenames. gitleaks runs in the pre-commit hook and in CI. A hook can be skipped, so CI is the backstop. Do not disable either to land a change.
 
-Use synthetic placeholder data in tests and docs. The Gmail source in this skeleton returns no items.
+Use synthetic placeholder data in tests and docs. The Gmail intake source is tested with an in-memory client and placeholder messages, such as a subject "Application received — Example Co". It does not need a live mailbox in CI.
 
 ## Reporting
 
