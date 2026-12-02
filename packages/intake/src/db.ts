@@ -59,14 +59,50 @@ const migration0001Initial = Effect.gen(function* () {
 }).pipe(Effect.asVoid);
 
 /**
+ * Rebuilds `raw_intake` with a surrogate id, `fetched_cursor`, and one row per
+ * source and external id. Adds the handoff columns and drops `intake_link`.
+ * `0001_initial` stays frozen.
+ */
+const migration0002RawIntakeIdentity = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE raw_intake_next (
+      id TEXT PRIMARY KEY,
+      source_id TEXT NOT NULL,
+      external_id TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      fetched_at TEXT NOT NULL,
+      fetched_cursor TEXT NOT NULL,
+      canonical_id TEXT,
+      UNIQUE (source_id, external_id)
+    )
+  `;
+  yield* sql`
+    INSERT INTO raw_intake_next (
+      id, source_id, external_id, payload, fetched_at, fetched_cursor, canonical_id
+    )
+    SELECT r.id, r.source_id, r.external_id, r.payload, r.fetched_at, 'none', NULL
+    FROM raw_intake AS r
+    WHERE r.rowid IN (
+      SELECT MIN(rowid) FROM raw_intake GROUP BY source_id, external_id
+    )
+  `;
+  yield* sql`DROP TABLE raw_intake`;
+  yield* sql`ALTER TABLE raw_intake_next RENAME TO raw_intake`;
+  yield* sql`ALTER TABLE canonical_intake ADD COLUMN delivered_at TEXT`;
+  yield* sql`DROP TABLE intake_link`;
+}).pipe(Effect.asVoid);
+
+/**
  * Ordered migrations for intake.db. Keys are `<id>_<name>`.
- * `0001_initial` is the current schema and the Gmail intake source seed.
+ * `0001_initial` is frozen. Later schema changes are new keys.
  */
 export const intakeMigrations: Record<
   string,
   Effect.Effect<void, SqlError, SqlClient.SqlClient>
 > = {
   "0001_initial": migration0001Initial,
+  "0002_raw_intake_identity": migration0002RawIntakeIdentity,
 };
 
 /**

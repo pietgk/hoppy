@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { it } from "@effect/vitest";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Fiber, Layer, Schema } from "effect";
 import type { HttpClientRequest } from "effect/http";
 import { type HttpBody, HttpClient, HttpClientResponse } from "effect/http";
 import { SqlClient } from "effect/sql";
+import { TestClock } from "effect/testing";
 import { makeIntakeDbLive } from "./db.ts";
 import {
   credentialsFrom,
@@ -72,6 +73,7 @@ const RawRow = Schema.Struct({
   external_id: Schema.String,
   payload: Schema.String,
   fetched_at: Schema.String,
+  fetched_cursor: Schema.String,
 });
 
 const CursorRow = Schema.Struct({
@@ -115,7 +117,7 @@ const rawRows = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return yield* Schema.decodeUnknownEffect(Schema.Array(RawRow))(
     yield* sql`
-      SELECT id, source_id, external_id, payload, fetched_at
+      SELECT id, source_id, external_id, payload, fetched_at, fetched_cursor
       FROM raw_intake
       ORDER BY external_id
     `,
@@ -182,10 +184,20 @@ const messageResponse = (id: string) => {
   };
 };
 
-type Script = "live" | "invalid" | "missing-label" | "expired";
+type Script =
+  | "live"
+  | "invalid"
+  | "missing-label"
+  | "expired"
+  | "quota"
+  | "auth-forbidden"
+  | "rate"
+  | "server"
+  | "deleted";
 
-const scriptedHttp = (urls: Array<string>, tokenBodies: Array<string>, script: Script) =>
-  Layer.succeed(
+const scriptedHttp = (urls: Array<string>, tokenBodies: Array<string>, script: Script) => {
+  let labelStrikes = 0;
+  return Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request, url) => {
       urls.push(url.href);
@@ -203,6 +215,24 @@ const scriptedHttp = (urls: Array<string>, tokenBodies: Array<string>, script: S
         );
       }
       if (url.pathname.endsWith("/labels")) {
+        labelStrikes += 1;
+        if (script === "quota" && labelStrikes <= 2) {
+          const reason = labelStrikes === 1 ? "userRateLimitExceeded" : "rateLimitExceeded";
+          return Effect.succeed(jsonResponse(request, 403, { error: { errors: [{ reason }] } }));
+        }
+        if (script === "auth-forbidden") {
+          return Effect.succeed(
+            jsonResponse(request, 403, {
+              error: { errors: [{ reason: "insufficientPermissions" }] },
+            }),
+          );
+        }
+        if (script === "rate" && labelStrikes === 1) {
+          return Effect.succeed(jsonResponse(request, 429, { error: { code: 429 } }));
+        }
+        if (script === "server") {
+          return Effect.succeed(jsonResponse(request, 503, { error: { code: 503 } }));
+        }
         const labels =
           script === "missing-label"
             ? [{ id: "Label_9", name: "Other" }]
@@ -266,12 +296,16 @@ const scriptedHttp = (urls: Array<string>, tokenBodies: Array<string>, script: S
         );
       }
       const id = url.pathname.split("/").at(-1) ?? "";
+      if (script === "deleted" && id === "examplemessage2") {
+        return Effect.succeed(jsonResponse(request, 404, { error: { code: 404 } }));
+      }
       if (url.pathname.includes("/messages/")) {
         return Effect.succeed(jsonResponse(request, 200, messageResponse(id)));
       }
       return Effect.succeed(jsonResponse(request, 599, { unexpected: url.pathname }));
     }),
   );
+};
 
 const liveSources = (script: Script, urls: Array<string>, tokenBodies: Array<string>) =>
   IntakeSourcesLive.pipe(
@@ -280,6 +314,13 @@ const liveSources = (script: Script, urls: Array<string>, tokenBodies: Array<str
     Layer.provideMerge(makeIntakeDbLive(":memory:")),
     Layer.provide(settingsLayer("Hoppy/In", presentCredentials)),
   );
+
+const settle = <A, E>(effect: Effect.Effect<A, E>) =>
+  Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(Effect.result(effect));
+    yield* TestClock.adjust("30 seconds");
+    return yield* Fiber.join(fiber);
+  });
 
 const noSecrets = (value: string) => {
   assert.equal(value.includes("example-client-secret"), false);
@@ -303,7 +344,9 @@ it.effect("a fetch writes raw intakes and the same cursor does not duplicate the
     assert.equal(stored.length, 1);
     assert.equal(stored[0]?.source_id, gmailSourceId);
     assert.equal(stored[0]?.external_id, "examplemessage1");
-    assert.equal(stored[0]?.id, "raw_src_gmail_examplemessage1_none");
+    assert.match(stored[0]?.id ?? "", /^raw_[0-9a-f-]{36}$/);
+    assert.equal(stored[0]?.id.includes("examplemessage1"), false);
+    assert.equal(stored[0]?.fetched_cursor, "none");
     assert.equal(typeof stored[0]?.fetched_at, "string");
     const payload = JSON.parse(stored[0]?.payload ?? "{}") as {
       subject?: string;
@@ -316,7 +359,8 @@ it.effect("a fetch writes raw intakes and the same cursor does not duplicate the
     assert.equal((yield* idsIn("canonical_intake")).length, 0);
     assert.equal((yield* idsIn("intake_link")).length, 0);
 
-    yield* gmail.fetchNew(null);
+    const replayed = yield* gmail.fetchNew(null);
+    assert.deepStrictEqual(replayed, []);
     assert.equal((yield* rawRows).length, 1);
 
     mailbox.messages.push(interview);
@@ -329,7 +373,8 @@ it.effect("a fetch writes raw intakes and the same cursor does not duplicate the
     assert.equal((yield* rawRows).length, 2);
     assert.equal((yield* cursorRow)?.cursor, "120");
 
-    yield* gmail.fetchNew("100");
+    const retried = yield* gmail.fetchNew("100");
+    assert.deepStrictEqual(retried, []);
     const rows = yield* rawRows;
     assert.equal(rows.length, 2);
     assert.equal(rows.filter((row) => row.external_id === "examplemessage3").length, 1);
@@ -359,20 +404,22 @@ it.effect("a blank label falls back to Hoppy/In", () =>
   }),
 );
 
-it.effect("an unusable cursor records last_error and writes no raw intake", () => {
-  const mailbox = { messages: [application], historyId: "100" };
+it.effect("an expired history cursor lists the label again without duplicating raw rows", () => {
+  const mailbox = {
+    messages: [application],
+    historyId: "100",
+    expiredCursors: ["not-a-cursor"],
+  };
   return Effect.gen(function* () {
     const gmail = yield* (yield* IntakeSources).get("gmail");
-    const result = yield* Effect.result(gmail.fetchNew("not-a-cursor"));
-    assert.equal(result._tag, "Failure");
-    if (result._tag === "Failure") {
-      assert.equal(result.failure._tag, "IntakeSourceError");
-      assert.equal(result.failure.reason, "access");
-      assert.equal(result.failure.message, gmailAccessMessages.historyExpired);
-    }
-    assert.equal((yield* rawRows).length, 0);
-    assert.equal((yield* cursorRow)?.cursor, null);
-    assert.equal((yield* cursorRow)?.last_error, gmailAccessMessages.historyExpired);
+    yield* gmail.fetchNew(null);
+    const relisted = yield* gmail.fetchNew("not-a-cursor");
+    assert.deepStrictEqual(relisted, []);
+    const rows = yield* rawRows;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.external_id, "examplemessage1");
+    assert.equal((yield* cursorRow)?.cursor, "100");
+    assert.equal((yield* cursorRow)?.last_error, gmailAccessMessages.historyRelisted);
   }).pipe(Effect.provide(withFake(mailbox, "Hoppy/In")));
 });
 
@@ -409,7 +456,8 @@ it.effect("missing credentials fail before any request and write nothing", () =>
     }
     assert.deepStrictEqual(urls, []);
     assert.equal((yield* rawRows).length, 0);
-    assert.equal(yield* cursorRow, undefined);
+    assert.equal((yield* cursorRow)?.cursor, null);
+    assert.equal((yield* cursorRow)?.last_error, gmailCredentialsMissing);
   }).pipe(
     Effect.provide(
       IntakeSourcesLive.pipe(
@@ -469,7 +517,9 @@ it.effect("rejected credentials fail with a typed error and write nothing", () =
     assert.equal(tokenBodies[0]?.includes("grant_type=refresh_token"), true);
     assert.equal(tokenBodies[0]?.includes("example-refresh-token"), true);
     assert.equal((yield* rawRows).length, 0);
-    assert.equal(yield* cursorRow, undefined);
+    assert.equal((yield* cursorRow)?.cursor, null);
+    assert.equal((yield* cursorRow)?.last_error, gmailCredentialsRejected);
+    noSecrets((yield* cursorRow)?.last_error ?? "");
   }).pipe(Effect.provide(liveSources("invalid", urls, tokenBodies)));
 });
 
@@ -493,18 +543,28 @@ it.effect("a missing label records last_error and writes no raw intake", () => {
   }).pipe(Effect.provide(liveSources("missing-label", urls, [])));
 });
 
-it.effect("an expired history cursor does not advance and writes no raw intake", () => {
+it.effect("an expired history id falls back to a full label listing", () => {
   const urls: Array<string> = [];
   return Effect.gen(function* () {
     const gmail = yield* (yield* IntakeSources).get("gmail");
-    const result = yield* Effect.result(gmail.fetchNew("50"));
-    assert.equal(result._tag, "Failure");
-    if (result._tag === "Failure") {
-      assert.equal(result.failure.message, gmailAccessMessages.historyExpired);
-    }
-    assert.equal((yield* rawRows).length, 0);
-    assert.equal((yield* cursorRow)?.cursor, null);
-    assert.equal((yield* cursorRow)?.last_error, gmailAccessMessages.historyExpired);
+    const fetched = yield* gmail.fetchNew("50");
+    assert.deepStrictEqual(
+      fetched.map((item) => item.externalId),
+      ["examplemessage1", "examplemessage2"],
+    );
+    assert.equal(
+      urls.some((href) => href.includes("/history")),
+      true,
+    );
+    assert.equal(
+      urls.some((href) => href.includes("/profile")),
+      true,
+    );
+    assert.equal((yield* cursorRow)?.cursor, "100");
+    assert.equal((yield* cursorRow)?.last_error, gmailAccessMessages.historyRelisted);
+    const again = yield* gmail.fetchNew("50");
+    assert.deepStrictEqual(again, []);
+    assert.equal((yield* rawRows).length, 2);
   }).pipe(Effect.provide(liveSources("expired", urls, [])));
 });
 
@@ -545,6 +605,7 @@ it.effect("the live client fetches Hoppy/In, paginates, and resumes from history
     assert.ok(history);
     const historyUrl = new URL(history);
     assert.equal(historyUrl.searchParams.get("startHistoryId"), "100");
+    assert.equal(historyUrl.searchParams.get("labelId"), "Label_1");
     assert.deepStrictEqual(historyUrl.searchParams.getAll("historyTypes").sort(), [
       "labelAdded",
       "messageAdded",
@@ -560,7 +621,8 @@ it.effect("the live client fetches Hoppy/In, paginates, and resumes from history
     assert.equal((yield* cursorRow)?.cursor, "200");
     assert.equal((yield* rawRows).length, 3);
 
-    yield* gmail.fetchNew("100");
+    const replayed = yield* gmail.fetchNew("100");
+    assert.deepStrictEqual(replayed, []);
     const rows = yield* rawRows;
     assert.equal(rows.length, 3);
     assert.equal(rows.filter((row) => row.external_id === "examplemessage3").length, 1);
@@ -570,4 +632,180 @@ it.effect("the live client fetches Hoppy/In, paginates, and resumes from history
     assert.equal(tokenBodies[0]?.includes("grant_type=refresh_token"), true);
     assert.equal(tokenBodies[0]?.includes("example-refresh-token"), true);
   }).pipe(Effect.provide(liveSources("live", urls, tokenBodies)));
+});
+
+it.effect("a deleted message is skipped and the fetch cursor still advances", () => {
+  const mailbox = {
+    messages: [application, interview],
+    historyId: "130",
+    deletedIds: ["examplemessage3"],
+  };
+  return Effect.gen(function* () {
+    const gmail = yield* (yield* IntakeSources).get("gmail");
+    const fetched = yield* gmail.fetchNew(null);
+    assert.deepStrictEqual(
+      fetched.map((item) => item.externalId),
+      ["examplemessage1"],
+    );
+    assert.equal((yield* cursorRow)?.cursor, "130");
+    assert.equal((yield* cursorRow)?.last_error, null);
+    assert.equal(
+      (yield* rawRows).some((row) => row.external_id === "examplemessage3"),
+      false,
+    );
+  }).pipe(Effect.provide(withFake(mailbox, "Hoppy/In")));
+});
+
+it.effect("messages.get 404 does not fail the Gmail fetch", () => {
+  const urls: Array<string> = [];
+  return Effect.gen(function* () {
+    const gmail = yield* (yield* IntakeSources).get("gmail");
+    const fetched = yield* gmail.fetchNew(null);
+    assert.deepStrictEqual(
+      fetched.map((item) => item.externalId),
+      ["examplemessage1"],
+    );
+    assert.equal(
+      urls.some((href) => href.includes("/messages/examplemessage2")),
+      true,
+    );
+    assert.equal((yield* cursorRow)?.cursor, "100");
+    assert.equal(
+      (yield* rawRows).some((row) => row.external_id === "examplemessage2"),
+      false,
+    );
+  }).pipe(Effect.provide(liveSources("deleted", urls, [])));
+});
+
+it.effect("quota and unavailable failures retry, and an auth failure does not", () => {
+  const quotaMailbox = {
+    messages: [application],
+    historyId: "100",
+    failures: ["quota", "unavailable"] as Array<"quota" | "unavailable" | "auth">,
+    attempts: 0,
+  };
+  const authMailbox = {
+    messages: [application],
+    historyId: "100",
+    failures: ["auth"] as Array<"quota" | "unavailable" | "auth">,
+    attempts: 0,
+  };
+  const exhausted = {
+    messages: [application],
+    historyId: "100",
+    failures: ["unavailable", "unavailable", "unavailable", "unavailable"] as Array<
+      "quota" | "unavailable" | "auth"
+    >,
+    attempts: 0,
+  };
+  return Effect.gen(function* () {
+    const quota = yield* settle(
+      Effect.gen(function* () {
+        const gmail = yield* (yield* IntakeSources).get("gmail");
+        return yield* gmail.fetchNew(null);
+      }).pipe(Effect.provide(withFake(quotaMailbox, "Hoppy/In"))),
+    );
+    assert.equal(quota._tag, "Success");
+    if (quota._tag === "Success") {
+      assert.deepStrictEqual(
+        quota.success.map((item) => item.externalId),
+        ["examplemessage1"],
+      );
+    }
+    assert.equal(quotaMailbox.attempts, 3);
+
+    const auth = yield* Effect.result(
+      Effect.gen(function* () {
+        const gmail = yield* (yield* IntakeSources).get("gmail");
+        return yield* gmail.fetchNew(null);
+      }).pipe(Effect.provide(withFake(authMailbox, "Hoppy/In"))),
+    );
+    assert.equal(auth._tag, "Failure");
+    if (auth._tag === "Failure") {
+      assert.equal(auth.failure._tag, "IntakeSourceError");
+      assert.equal(auth.failure.reason, "credentials");
+      assert.equal(auth.failure.message, gmailCredentialsRejected);
+    }
+    assert.equal(authMailbox.attempts, 1);
+
+    const gaveUp = yield* settle(
+      Effect.gen(function* () {
+        const gmail = yield* (yield* IntakeSources).get("gmail");
+        return yield* gmail.fetchNew(null);
+      }).pipe(Effect.provide(withFake(exhausted, "Hoppy/In"))),
+    );
+    assert.equal(gaveUp._tag, "Failure");
+    if (gaveUp._tag === "Failure") {
+      assert.equal(gaveUp.failure._tag, "IntakeSourceError");
+      assert.equal(gaveUp.failure.reason, "rate-limit");
+      assert.equal(gaveUp.failure.message, gmailAccessMessages.unavailable);
+    }
+    assert.equal(exhausted.attempts, 4);
+  });
+});
+
+it.effect("a quota 403 is retried and an auth 403 is not", () => {
+  const quotaUrls: Array<string> = [];
+  const authUrls: Array<string> = [];
+  return Effect.gen(function* () {
+    const quota = yield* settle(
+      Effect.gen(function* () {
+        const gmail = yield* (yield* IntakeSources).get("gmail");
+        return yield* gmail.fetchNew(null);
+      }).pipe(Effect.provide(liveSources("quota", quotaUrls, []))),
+    );
+    assert.equal(quota._tag, "Success");
+    const quotaLabels = quotaUrls.filter((href) => href.includes("/labels"));
+    assert.equal(quotaLabels.length, 3);
+
+    const auth = yield* Effect.result(
+      Effect.gen(function* () {
+        const gmail = yield* (yield* IntakeSources).get("gmail");
+        return yield* gmail.fetchNew(null);
+      }).pipe(Effect.provide(liveSources("auth-forbidden", authUrls, []))),
+    );
+    assert.equal(auth._tag, "Failure");
+    if (auth._tag === "Failure" && auth.failure._tag === "IntakeSourceError") {
+      assert.equal(auth.failure.reason, "credentials");
+    }
+    assert.equal(authUrls.filter((href) => href.includes("/labels")).length, 1);
+  });
+});
+
+it.effect("429 and 503 responses retry with a bound", () => {
+  const rateUrls: Array<string> = [];
+  const serverUrls: Array<string> = [];
+  return Effect.gen(function* () {
+    const rate = yield* settle(
+      Effect.gen(function* () {
+        const gmail = yield* (yield* IntakeSources).get("gmail");
+        return yield* gmail.fetchNew(null);
+      }).pipe(Effect.provide(liveSources("rate", rateUrls, []))),
+    );
+    assert.equal(rate._tag, "Success");
+    assert.equal(rateUrls.filter((href) => href.includes("/labels")).length, 2);
+
+    const server = yield* settle(
+      Effect.gen(function* () {
+        const gmail = yield* (yield* IntakeSources).get("gmail");
+        const result = yield* Effect.result(gmail.fetchNew(null));
+        return {
+          result,
+          rows: (yield* rawRows).length,
+          lastError: (yield* cursorRow)?.last_error,
+        };
+      }).pipe(Effect.provide(liveSources("server", serverUrls, []))),
+    );
+    assert.equal(server._tag, "Success");
+    if (server._tag === "Success") {
+      assert.equal(server.success.result._tag, "Failure");
+      if (server.success.result._tag === "Failure") {
+        assert.equal(server.success.result.failure.reason, "rate-limit");
+        assert.equal(server.success.result.failure.message, gmailAccessMessages.unavailable);
+      }
+      assert.equal(server.success.rows, 0);
+      assert.equal(server.success.lastError, gmailAccessMessages.unavailable);
+    }
+    assert.equal(serverUrls.filter((href) => href.includes("/labels")).length, 4);
+  });
 });

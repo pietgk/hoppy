@@ -2,7 +2,7 @@ import type { IntakeSourceType } from "@hoppy/shared";
 import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import type { RawIntake } from "./dedupe.ts";
-import { GmailClient, GmailSettings } from "./gmail-client.ts";
+import { GmailClient, GmailSettings, gmailAccessMessages } from "./gmail-client.ts";
 import {
   fetchGmailNew,
   gmailCredentialsMissing,
@@ -14,7 +14,7 @@ import {
 export class IntakeSourceError extends Schema.TaggedError<IntakeSourceError>()(
   "IntakeSourceError",
   {
-    reason: Schema.Literals(["credentials", "access", "persist"]),
+    reason: Schema.Literals(["credentials", "access", "persist", "rate-limit"]),
     message: Schema.String,
   },
 ) {}
@@ -55,6 +55,15 @@ const toIntakeSourceError = (error: unknown): IntakeSourceError => {
   }
   if (error._tag === "GmailAccessError" && typeof error.message === "string") {
     return new IntakeSourceError({ reason: "access", message: error.message });
+  }
+  if (error._tag === "GmailRateLimitError") {
+    return new IntakeSourceError({
+      reason: "rate-limit",
+      message:
+        error.reason === "quota"
+          ? gmailAccessMessages.rateLimited
+          : gmailAccessMessages.unavailable,
+    });
   }
   return new IntakeSourceError({ reason: "persist", message: gmailPersistFailed });
 };

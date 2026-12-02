@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { DateTime, Effect, Schema } from "effect";
 import type { SqlClient } from "effect/sql";
 import type { RawIntake } from "./dedupe.ts";
@@ -18,9 +19,8 @@ export const gmailPersistFailed = "Failed to store the Gmail fetch";
 
 const cursorKey = (cursor: string | null): string => (cursor === null ? "none" : cursor);
 
-/** Same source, message, and cursor retry to one primary key. A new cursor is a new row. */
-export const rawIntakeId = (sourceId: string, externalId: string, cursor: string | null): string =>
-  `raw_${sourceId}_${externalId}_${cursorKey(cursor)}`;
+/** Surrogate primary key. Uniqueness is (source_id, external_id), not this id. */
+export const newRawIntakeId = (): string => `raw_${randomUUID()}`;
 
 const recordLastError = (sql: SqlClient.SqlClient, message: string) =>
   Effect.gen(function* () {
@@ -34,13 +34,29 @@ const recordLastError = (sql: SqlClient.SqlClient, message: string) =>
     `;
   });
 
-const rememberAccessError = (
-  sql: SqlClient.SqlClient,
-  error: { readonly _tag: string; readonly message?: string },
-) =>
-  error._tag === "GmailAccessError" && typeof error.message === "string"
-    ? recordLastError(sql, error.message).pipe(Effect.catch(() => Effect.void))
-    : Effect.void;
+const failureNote = (error: {
+  readonly _tag: string;
+  readonly message?: string;
+  readonly reason?: string;
+}): string | undefined => {
+  if (error._tag === "GmailAccessError" && typeof error.message === "string") return error.message;
+  if (error._tag === "GmailCredentialsError") {
+    return error.reason === "missing" ? gmailCredentialsMissing : gmailCredentialsRejected;
+  }
+  if (error._tag === "GmailRateLimitError") {
+    return error.reason === "quota"
+      ? gmailAccessMessages.rateLimited
+      : gmailAccessMessages.unavailable;
+  }
+  return undefined;
+};
+
+const rememberFailure = (sql: SqlClient.SqlClient, error: { readonly _tag: string }) => {
+  const note = failureNote(error);
+  return note === undefined
+    ? Effect.void
+    : recordLastError(sql, note).pipe(Effect.catch(() => Effect.void));
+};
 
 /**
  * Fetches the in-label, writes one `raw_intake` row per message, and stores the
@@ -60,47 +76,54 @@ export const fetchGmailNew = (
       return yield* Effect.fail(new GmailAccessError({ message: gmailAccessMessages.unreadable }));
     }
     const fetchedAt = DateTime.formatIso(yield* DateTime.now);
-    const rows: Array<{
-      readonly id: string;
-      readonly externalId: string;
-      readonly payload: string;
-    }> = [];
+    const fetchedCursor = cursorKey(normalized);
+    const encodedRows: Array<{ readonly externalId: string; readonly payload: string }> = [];
     for (const message of page.messages) {
       const encoded = yield* Schema.encodeEffect(GmailMessage)(message).pipe(
         Effect.mapError(() => new GmailAccessError({ message: gmailAccessMessages.unreadable })),
       );
-      rows.push({
-        id: rawIntakeId(gmailSourceId, message.id, normalized),
+      encodedRows.push({
         externalId: message.id,
         payload: JSON.stringify(encoded),
       });
     }
+    const Existing = Schema.Struct({ external_id: Schema.String });
+    const already = yield* Schema.decodeUnknownEffect(Schema.Array(Existing))(
+      yield* sql`SELECT external_id FROM raw_intake WHERE source_id = ${gmailSourceId}`,
+    );
+    const seen = new Set(already.map((row) => row.external_id));
+    const fresh = encodedRows.filter((row) => !seen.has(row.externalId));
     yield* sql.withTransaction(
       Effect.gen(function* () {
-        for (const row of rows) {
+        for (const row of fresh) {
           yield* sql`
             INSERT OR IGNORE INTO raw_intake (
-              id, source_id, external_id, payload, fetched_at
+              id, source_id, external_id, payload, fetched_at, fetched_cursor
             )
             VALUES (
-              ${row.id}, ${gmailSourceId}, ${row.externalId}, ${row.payload}, ${fetchedAt}
+              ${newRawIntakeId()},
+              ${gmailSourceId},
+              ${row.externalId},
+              ${row.payload},
+              ${fetchedAt},
+              ${fetchedCursor}
             )
           `;
         }
         yield* sql`
           INSERT INTO fetch_cursor (source_id, cursor, last_fetched_at, last_error)
-          VALUES (${gmailSourceId}, ${page.cursor}, ${fetchedAt}, ${null})
+          VALUES (${gmailSourceId}, ${page.cursor}, ${fetchedAt}, ${page.notice})
           ON CONFLICT(source_id) DO UPDATE SET
             cursor = excluded.cursor,
             last_fetched_at = excluded.last_fetched_at,
-            last_error = NULL
+            last_error = excluded.last_error
         `;
       }),
     );
-    return rows.map(
+    return fresh.map(
       (row): RawIntake => ({
         sourceType: "gmail",
         externalId: row.externalId,
       }),
     );
-  }).pipe(Effect.tapError((error) => rememberAccessError(sql, error)));
+  }).pipe(Effect.tapError((error) => rememberFailure(sql, error)));
