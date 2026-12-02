@@ -1,7 +1,7 @@
 import { type Board, BoardCard, BoardColumn } from "@hoppy/shared";
 import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { CoreDbLive, CoreSchema } from "./db.ts";
+import { CoreDbLive } from "./db.ts";
 
 export class BoardReadError extends Schema.TaggedError<BoardReadError>()("BoardReadError", {
   message: Schema.String,
@@ -28,7 +28,6 @@ export class BoardStore extends Context.Service<
 export const BoardStoreLive = Layer.effect(
   BoardStore,
   Effect.gen(function* () {
-    yield* CoreSchema;
     const sql = yield* SqlClient.SqlClient;
     const listBoard = Effect.gen(function* () {
       const columnRows = yield* sql`

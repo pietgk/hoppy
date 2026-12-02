@@ -1,14 +1,10 @@
-import { SqliteClient } from "@effect/sql-sqlite-node";
+import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-node";
 import { v1BoardColumns } from "@hoppy/shared";
-import { Context, Effect, Layer } from "effect";
+import { Config, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
+import type { SqlError } from "effect/sql/SqlError";
 
-/** Marker that core.db schema and seed have been applied. Only this package opens core.db. */
-export class CoreSchema extends Context.Service<CoreSchema, { readonly ready: true }>()(
-  "@hoppy/core/CoreSchema",
-) {}
-
-const migrate = Effect.gen(function* () {
+const migration0001Initial = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`
     CREATE TABLE IF NOT EXISTS intake_item (
@@ -74,17 +70,32 @@ const migrate = Effect.gen(function* () {
       VALUES (${column.id}, ${column.name}, ${column.sortOrder}, ${column.mapsToStatus})
     `;
   }
-  return { ready: true as const };
-});
+}).pipe(Effect.asVoid);
 
-/** Opens core.db. Hoppy intake must not use this layer. */
+/**
+ * Ordered migrations for core.db. Keys are `<id>_<name>`.
+ * `0001_initial` is the current schema and the v1 board column seed.
+ */
+export const coreMigrations: Record<string, Effect.Effect<void, SqlError, SqlClient.SqlClient>> = {
+  "0001_initial": migration0001Initial,
+};
+
+/**
+ * Opens core.db and applies its migrations before the client is used.
+ * Hoppy intake must not use this layer.
+ */
 export const CoreDbLive = Layer.unwrap(
-  Effect.sync(() => {
-    const filename = process.env.HOPPY_CORE_DB_PATH ?? ":memory:";
+  Effect.gen(function* () {
+    const filename = yield* Config.String("HOPPY_CORE_DB_PATH").pipe(
+      Config.withDefault(":memory:"),
+    );
     const sqlite = SqliteClient.layer({
       filename,
       disableWAL: filename === ":memory:",
     });
-    return Layer.effect(CoreSchema, migrate).pipe(Layer.provideMerge(sqlite));
+    const migrator = SqliteMigrator.layer({
+      loader: SqliteMigrator.fromRecord(coreMigrations),
+    });
+    return migrator.pipe(Layer.provideMerge(sqlite));
   }),
 );
