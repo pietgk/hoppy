@@ -2,7 +2,7 @@
 
 Status: accepted
 
-Amended by [ADR 0006](0006-intake-to-core-handoff.md). v1 drops `duty_bot`, `dispatch_rule`, `intake_item.duty_bot`, and `intake_link`. `canonical_intake` gains `delivered_at`. `raw_intake` gains `canonical_id`. The skeleton still creates the dropped tables and the `duty_bot` column until the Hoppy core and Hoppy intake issues remove them.
+Amended by [ADR 0006](0006-intake-to-core-handoff.md). The v1 `intake_item` row has a unique `intake_ref` and no `duty_bot` column. `duty_bot` and `dispatch_rule` are not v1 tables. `raw_intake.canonical_id`, `canonical_intake.delivered_at`, and dropping `intake_link` land in Hoppy intake migration `0002` under [ADR 0007](0007-schema-migrations.md) ([PR #10](https://github.com/pietgk/hoppy/pull/10)), not by editing `0001_initial`.
 
 ## Decision
 

@@ -17,7 +17,7 @@ flowchart LR
 
 Rules: the UI talks only to Hoppy core. Only Hoppy core touches core.db; only Hoppy intake touches intake.db; no cross-database foreign keys, they reference each other by ID via MCP. Intake sources are registered only through Hoppy intake's IntakeSource interface / the handler. FirstMate has no connection to either server.
 
-Hoppy core pulls undelivered canonical intakes (`list_new_intakes`) when `list_board` runs and every 60 seconds while it is running, upserts an intake item by `intake_ref`, and acknowledges with `ack_intakes` only after that commit. Delivery is at least once: a lost response stays undelivered, and the later write finds the intake item already stored. See [ADR 0006](decisions/0006-intake-to-core-handoff.md).
+Hoppy core runs one in-flight pull, every 60 seconds and in the background when `list_board` runs. `list_board` reads `core.db` and does not wait for that pull. The pull canonicalizes each raw intake whose `canonical_id` is null, returns undelivered canonical intakes (`list_new_intakes`, limit 100), and Hoppy core upserts an intake item by `intake_ref`. It acknowledges with `ack_intakes` only after that commit. See [ADR 0006](decisions/0006-intake-to-core-handoff.md).
 
 ## Databases
 
@@ -39,7 +39,7 @@ flowchart TB
     coreDb -.->|"ids over MCP, no foreign keys"| intakeDb
 ```
 
-`core.db` holds intake items, board columns, board cards, and the append-only intake event log. `intake.db` holds intake sources, fetch cursors, raw intakes, canonical intakes, and the write-back queue. `canonical_intake.delivered_at` stays null until Hoppy core acknowledges the id. A raw intake points at its canonical intake with `canonical_id`. `duty_bot`, `dispatch_rule`, and `intake_link` are not in the v1 schema. The skeleton still creates them until the Hoppy core and Hoppy intake issues drop them. See [ADR 0002](decisions/0002-one-sqlite-database-per-server.md) and [ADR 0006](decisions/0006-intake-to-core-handoff.md).
+`core.db` holds intake items, board columns, board cards, and the append-only intake event log. `intake.db` holds intake sources, fetch cursors, raw intakes, canonical intakes, and the write-back queue. `canonical_intake.delivered_at` stays null until Hoppy core acknowledges the id. A raw intake with `canonical_id` null is waiting to become a canonical intake. `raw_intake.canonical_id`, `canonical_intake.delivered_at`, and dropping `intake_link` land in Hoppy intake migration `0002` ([ADR 0007](decisions/0007-schema-migrations.md)), not in the initial schema. `duty_bot` and `dispatch_rule` are not in the v1 schema. See [ADR 0002](decisions/0002-one-sqlite-database-per-server.md) and [ADR 0006](decisions/0006-intake-to-core-handoff.md).
 
 Gmail labels are a view generated from Hoppy core, not the source of truth. See [ADR 0001](decisions/0001-routing-log-in-hoppy-core.md).
 
