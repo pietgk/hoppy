@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-node";
 import { it } from "@effect/vitest";
 import { BoardColumn, v1BoardColumns } from "@hoppy/shared";
-import { Effect, Schema } from "effect";
+import { ConfigProvider, Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { CoreDbLive, CoreSchema, coreMigrations } from "./db.ts";
+import { CoreDbLive, coreMigrations } from "./db.ts";
 
 /** Same client options as `CoreDbLive`: WAL for a file, off for memory. */
 const clientLayer = (filename: string) =>
@@ -24,6 +24,17 @@ const runMigrations = (filename: string, migrations: typeof coreMigrations) =>
 
 const withSql = <A, E, R>(filename: string, use: Effect.Effect<A, E, R>) =>
   use.pipe(Effect.provide(clientLayer(filename)));
+
+/** Builds `CoreDbLive` against `filename`, ignoring the process environment. */
+const openLive = (filename: string) =>
+  Effect.gen(function* () {
+    yield* SqlClient.SqlClient;
+  }).pipe(
+    Effect.provide(CoreDbLive),
+    Effect.provide(
+      ConfigProvider.layer(ConfigProvider.fromUnknown({ HOPPY_CORE_DB_PATH: filename })),
+    ),
+  );
 
 const NameRow = Schema.Struct({ name: Schema.String });
 const IdRow = Schema.Struct({ id: Schema.String });
@@ -105,8 +116,6 @@ const migrationRows = (filename: string) =>
 
 it.effect("a fresh in-memory core.db migrates to the latest schema", () =>
   Effect.gen(function* () {
-    const ready = yield* CoreSchema;
-    assert.deepStrictEqual(ready, { ready: true });
     const sql = yield* SqlClient.SqlClient;
     const tables = yield* Schema.decodeUnknownEffect(Schema.Array(NameRow))(
       yield* sql`
@@ -143,14 +152,17 @@ it.effect("a fresh in-memory core.db migrates to the latest schema", () =>
       `,
     );
     assert.deepStrictEqual(columns, v1BoardColumns);
-  }).pipe(Effect.provide(CoreDbLive)),
+  }).pipe(
+    Effect.provide(CoreDbLive),
+    Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({}))),
+  ),
 );
 
 it.effect("a file-backed core.db migrated twice is a no-op", () =>
   Effect.gen(function* () {
     const filename = yield* tempDatabase;
-    const first = yield* runMigrations(filename, coreMigrations);
-    assert.deepStrictEqual([...first], appliedMigrations(coreMigrations));
+    yield* openLive(filename);
+    assert.deepStrictEqual(yield* migrationRows(filename), recordedMigrations(coreMigrations));
 
     yield* withSql(
       filename,
@@ -164,8 +176,9 @@ it.effect("a file-backed core.db migrated twice is a no-op", () =>
       }),
     );
 
-    const second = yield* runMigrations(filename, coreMigrations);
-    assert.deepStrictEqual([...second], []);
+    yield* openLive(filename);
+    const again = yield* runMigrations(filename, coreMigrations);
+    assert.deepStrictEqual([...again], []);
 
     const columns = yield* withSql(
       filename,

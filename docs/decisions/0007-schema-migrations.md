@@ -8,7 +8,7 @@ Hoppy core migrates `core.db`. Hoppy intake migrates `intake.db`. Each server us
 
 Migrations are effects in that server's record, keyed `<id>_<name>`, and applied in id order. The migrator records applied ids in `effect_sql_migrations` in the same database. A startup that finds an id already recorded skips that migration.
 
-`0001_initial` is the schema and seeds this repository created on every startup before migrations: the v1 board columns in Hoppy core, and the Gmail intake source row in Hoppy intake. Those statements stay `CREATE TABLE IF NOT EXISTS` and `INSERT OR IGNORE`, so a database created by the previous startup gains an `effect_sql_migrations` row and keeps its existing rows.
+`0001_initial` is the schema and seeds this repository created on every startup before migrations: the v1 board columns in Hoppy core, and the Gmail intake source row in Hoppy intake. It uses `CREATE TABLE IF NOT EXISTS` and `INSERT OR IGNORE` so a skeleton-era database, created before `effect_sql_migrations` existed, records version 1 and keeps its rows. That migration is frozen. Any later schema change is a new migration, starting at `0002`, and is never an edit to `0001_initial`. A change to `raw_intake`, such as the one in PR #8, is that next migration.
 
 How to add the next migration is in [DEVELOPMENT.md](../../DEVELOPMENT.md).
 

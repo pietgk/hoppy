@@ -16,14 +16,14 @@ Hoppy core owns the migrations for `core.db`. Hoppy intake owns the migrations f
 
 `SqliteMigrator` from `@effect/sql-sqlite-node` runs the Effect SQL `Migrator` (`effect/sql/Migrator`) on the sqlite-node client. Applied ids are stored in `effect_sql_migrations` in that database. A later startup skips ids that are already recorded.
 
-`0001_initial` in `packages/core/src/db.ts` and `packages/intake/src/db.ts` is the schema and seeds that previously ran on every startup: the v1 board columns in Hoppy core, and the Gmail intake source row in Hoppy intake. A fresh database still ends with that schema and those seeds.
+`0001_initial` in `packages/core/src/db.ts` and `packages/intake/src/db.ts` is the schema and seeds that previously ran on every startup: the v1 board columns in Hoppy core, and the Gmail intake source row in Hoppy intake. A fresh database still ends with that schema and those seeds. `0001_initial` uses `CREATE TABLE IF NOT EXISTS` for skeleton-era databases and stays as it is. A later schema change is the next id.
 
 To add a migration:
 
 1. Open the migration record in the server that owns the database (`coreMigrations` or `intakeMigrations`).
 2. Add the next key, `"0002_short_name"`. The number is the id. The text after the underscore is the name. Ids are applied in order and are not reused.
 3. Set the value to an Effect that uses `SqlClient` and changes the schema (a new table, a new column, or a backfill). The migrator runs it once, in a transaction.
-4. Leave the other server's record unchanged. Once a file-backed database has applied a migration, the next schema change is a new id. Change `0001_initial` only when no database you need to keep has been migrated.
+4. Leave the other server's record unchanged. The next schema change is a new id, `0002_...`, including a change to a table `0001_initial` already creates. `0001_initial` is not edited.
 
 ## Backlog and review
 

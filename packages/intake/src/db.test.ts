@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-node";
 import { it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { ConfigProvider, Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { IntakeDbLive, IntakeSchema, intakeMigrations } from "./db.ts";
+import { IntakeDbLive, intakeMigrations } from "./db.ts";
 
 /** Same client options as `IntakeDbLive`: WAL for a file, off for memory. */
 const clientLayer = (filename: string) =>
@@ -23,6 +23,17 @@ const runMigrations = (filename: string, migrations: typeof intakeMigrations) =>
 
 const withSql = <A, E, R>(filename: string, use: Effect.Effect<A, E, R>) =>
   use.pipe(Effect.provide(clientLayer(filename)));
+
+/** Builds `IntakeDbLive` against `filename`, ignoring the process environment. */
+const openLive = (filename: string) =>
+  Effect.gen(function* () {
+    yield* SqlClient.SqlClient;
+  }).pipe(
+    Effect.provide(IntakeDbLive),
+    Effect.provide(
+      ConfigProvider.layer(ConfigProvider.fromUnknown({ HOPPY_INTAKE_DB_PATH: filename })),
+    ),
+  );
 
 const NameRow = Schema.Struct({ name: Schema.String });
 const MigrationRow = Schema.Struct({
@@ -120,8 +131,6 @@ const sourceRows = (filename: string) =>
 
 it.effect("a fresh in-memory intake.db migrates to the latest schema", () =>
   Effect.gen(function* () {
-    const ready = yield* IntakeSchema;
-    assert.deepStrictEqual(ready, { ready: true });
     const sql = yield* SqlClient.SqlClient;
     const tables = yield* Schema.decodeUnknownEffect(Schema.Array(NameRow))(
       yield* sql`
@@ -154,14 +163,17 @@ it.effect("a fresh in-memory intake.db migrates to the latest schema", () =>
       yield* sql`SELECT id, type, config, enabled FROM intake_source ORDER BY id`,
     );
     assert.deepStrictEqual(sources, [{ id: "src_gmail", type: "gmail", config: "{}", enabled: 1 }]);
-  }).pipe(Effect.provide(IntakeDbLive)),
+  }).pipe(
+    Effect.provide(IntakeDbLive),
+    Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({}))),
+  ),
 );
 
 it.effect("a file-backed intake.db migrated twice is a no-op", () =>
   Effect.gen(function* () {
     const filename = yield* tempDatabase;
-    const first = yield* runMigrations(filename, intakeMigrations);
-    assert.deepStrictEqual([...first], appliedMigrations(intakeMigrations));
+    yield* openLive(filename);
+    assert.deepStrictEqual(yield* migrationRows(filename), recordedMigrations(intakeMigrations));
 
     yield* withSql(
       filename,
@@ -175,8 +187,9 @@ it.effect("a file-backed intake.db migrated twice is a no-op", () =>
       }),
     );
 
-    const second = yield* runMigrations(filename, intakeMigrations);
-    assert.deepStrictEqual([...second], []);
+    yield* openLive(filename);
+    const again = yield* runMigrations(filename, intakeMigrations);
+    assert.deepStrictEqual([...again], []);
     assert.deepStrictEqual(yield* sourceRows(filename), [
       { id: "src_kept", type: "tabby", config: "{}", enabled: 0 },
     ]);

@@ -1,11 +1,7 @@
 import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-node";
-import { Context, Effect, Layer } from "effect";
+import { Config, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
-
-/** Marker that intake.db schema and the Gmail source row have been applied. */
-export class IntakeSchema extends Context.Service<IntakeSchema, { readonly ready: true }>()(
-  "@hoppy/intake/IntakeSchema",
-) {}
+import type { SqlError } from "effect/sql/SqlError";
 
 const migration0001Initial = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -66,25 +62,29 @@ const migration0001Initial = Effect.gen(function* () {
  * Ordered migrations for intake.db. Keys are `<id>_<name>`.
  * `0001_initial` is the current schema and the Gmail intake source seed.
  */
-export const intakeMigrations: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>> = {
+export const intakeMigrations: Record<
+  string,
+  Effect.Effect<void, SqlError, SqlClient.SqlClient>
+> = {
   "0001_initial": migration0001Initial,
 };
 
-const migrate = Effect.gen(function* () {
-  yield* SqliteMigrator.run({
-    loader: SqliteMigrator.fromRecord(intakeMigrations),
-  });
-  return { ready: true as const };
-});
-
-/** Opens intake.db. Hoppy core must not use this layer. */
+/**
+ * Opens intake.db and applies its migrations before the client is used.
+ * Hoppy core must not use this layer.
+ */
 export const IntakeDbLive = Layer.unwrap(
-  Effect.sync(() => {
-    const filename = process.env.HOPPY_INTAKE_DB_PATH ?? ":memory:";
+  Effect.gen(function* () {
+    const filename = yield* Config.String("HOPPY_INTAKE_DB_PATH").pipe(
+      Config.withDefault(":memory:"),
+    );
     const sqlite = SqliteClient.layer({
       filename,
       disableWAL: filename === ":memory:",
     });
-    return Layer.effect(IntakeSchema, migrate).pipe(Layer.provideMerge(sqlite));
+    const migrator = SqliteMigrator.layer({
+      loader: SqliteMigrator.fromRecord(intakeMigrations),
+    });
+    return migrator.pipe(Layer.provideMerge(sqlite));
   }),
 );
