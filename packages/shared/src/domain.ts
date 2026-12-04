@@ -28,7 +28,6 @@ export const IntakeItem = Schema.Struct({
   title: Schema.String,
   summary: Schema.String,
   intakeStatus: IntakeStatus,
-  dutyBot: Schema.NullOr(Schema.String),
   createdAt: Schema.String,
   updatedAt: Schema.String,
 });

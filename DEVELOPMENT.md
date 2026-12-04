@@ -27,6 +27,18 @@ To add a migration:
 3. Set the value to an Effect that uses `SqlClient` and changes the schema (a new table, a new column, or a backfill). The migrator runs it once, in a transaction.
 4. Leave the other server's record unchanged. A change to a table `0001_initial` already creates is still a new id. `0001_initial` is not edited.
 
+## Running core and intake
+
+Each server has its own database file. Build first, then start Hoppy core; it starts Hoppy intake itself on its first pull and talks to it over stdio.
+
+```bash
+pnpm exec tsc -b && mkdir -p local
+HOPPY_CORE_DB_PATH=./local/core.db HOPPY_INTAKE_DB_PATH=./local/intake.db \
+  node --no-warnings packages/core/dist/main.js
+```
+
+Hoppy core reads only `HOPPY_CORE_DB_PATH`. Hoppy intake reads `HOPPY_INTAKE_DB_PATH` and the Gmail settings, which the child process inherits. `HOPPY_INTAKE_ENTRY` overrides the path to Hoppy intake's built `main.js`. A database path left unset means an in-memory database that is gone on restart. Stop and start core with the same `HOPPY_CORE_DB_PATH` to keep the board: a restart redelivers any intake whose acknowledgement was lost and creates no duplicate card.
+
 ## Backlog and review
 
 Issues are the backlog. The user reviews and merges. Do not merge your own pull request as part of opening it.
