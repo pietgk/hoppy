@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { it } from "@effect/vitest";
+import { ConfigProvider, Deferred, Effect, Fiber, Layer, Queue } from "effect";
+import { SqlClient } from "effect/sql";
+import { TestClock } from "effect/testing";
+import { BoardStore } from "./board-store.ts";
+import { IntakeClient, IntakeClientError, type NewIntake } from "./intake-client.ts";
+import { IntakePull, IntakePullTimer, pullInterval } from "./pull.ts";
+import { CorePull } from "./runtime.ts";
+
+const applicationReceived: NewIntake = {
+  id: "gmail_examplemessage1",
+  sourceType: "gmail",
+  subject: "Application received — Example Co",
+  snippet: "Thanks for applying to Example Co",
+};
+
+type Reply = Deferred.Deferred<ReadonlyArray<NewIntake>, IntakeClientError>;
+
+/**
+ * A stand-in for Hoppy intake that answers only when the test says so.
+ * Each `listNew` hands the test one `Reply` to complete; each `ack` is recorded.
+ */
+const makeIntake = Effect.gen(function* () {
+  const calls = yield* Queue.unbounded<Reply>();
+  const acks = yield* Queue.unbounded<ReadonlyArray<string>>();
+  const ackFailures: Array<IntakeClientError> = [];
+  const client = IntakeClient.of({
+    listNew: () =>
+      Effect.gen(function* () {
+        const reply: Reply = yield* Deferred.make<ReadonlyArray<NewIntake>, IntakeClientError>();
+        yield* Queue.offer(calls, reply);
+        return yield* Deferred.await(reply);
+      }),
+    ack: (ids) =>
+      Effect.gen(function* () {
+        const failure = ackFailures.shift();
+        if (failure !== undefined) return yield* failure;
+        yield* Queue.offer(acks, ids);
+      }),
+  });
+  return { client, calls, acks, ackFailures };
+});
+
+const config = Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({})));
+
+const withPull = <A, E>(
+  use: (
+    intake: Effect.Success<typeof makeIntake>,
+  ) => Effect.Effect<A, E, IntakePull | BoardStore | SqlClient.SqlClient>,
+  options?: { readonly timer?: boolean },
+) =>
+  Effect.gen(function* () {
+    const intake = yield* makeIntake;
+    const pull = CorePull.pipe(Layer.provideMerge(Layer.succeed(IntakeClient, intake.client)));
+    const stack = options?.timer === true ? IntakePullTimer.pipe(Layer.provideMerge(pull)) : pull;
+    return yield* use(intake).pipe(Effect.provide(stack.pipe(config)));
+  });
+
+it.effect("list_board's pull request returns the stored board while the intake call is open", () =>
+  withPull((intake) =>
+    Effect.gen(function* () {
+      const pull = yield* IntakePull;
+      const store = yield* BoardStore;
+
+      yield* pull.request();
+      const reply = yield* Queue.take(intake.calls);
+      const during = yield* store.listBoard();
+      assert.equal(during.cards.length, 0);
+
+      yield* Deferred.succeed(reply, [applicationReceived]);
+      assert.deepStrictEqual(yield* Queue.take(intake.acks), [applicationReceived.id]);
+      const after = yield* store.listBoard();
+      assert.deepStrictEqual(
+        after.cards.map((card) => [card.title, card.columnId]),
+        [["Application received — Example Co", "col_new"]],
+      );
+    }),
+  ),
+);
+
+it.effect("a second trigger during a pull leaves it running and starts no other", () =>
+  withPull((intake) =>
+    Effect.gen(function* () {
+      const pull = yield* IntakePull;
+      yield* pull.request();
+      const first = yield* Queue.take(intake.calls);
+      yield* pull.request();
+      yield* pull.request();
+      yield* pull.pullNow();
+      assert.equal(yield* Queue.size(intake.calls), 0);
+
+      yield* Deferred.succeed(first, []);
+      // The gate is free again: the next trigger starts a fresh pull.
+      yield* pull.request();
+      const second = yield* Queue.take(intake.calls);
+      yield* Deferred.succeed(second, []);
+    }),
+  ),
+);
+
+it.effect("the 60-second timer does not overlap a running pull and survives a failure", () =>
+  withPull(
+    (intake) =>
+      Effect.gen(function* () {
+        const pull = yield* IntakePull;
+        // Startup pull, held open across a timer tick.
+        const startup = yield* Queue.take(intake.calls);
+        yield* TestClock.adjust(pullInterval);
+        yield* pull.request();
+        assert.equal(yield* Queue.size(intake.calls), 0);
+
+        yield* Deferred.fail(startup, new IntakeClientError({ message: "Gmail is unreachable" }));
+        yield* TestClock.adjust(pullInterval);
+        const afterFailure = yield* Queue.take(intake.calls);
+        yield* Deferred.succeed(afterFailure, [applicationReceived]);
+        assert.deepStrictEqual(yield* Queue.take(intake.acks), [applicationReceived.id]);
+      }),
+    { timer: true },
+  ),
+);
+
+it.effect("a lost acknowledgement is retried on the next delivery without changing the card", () =>
+  withPull((intake) =>
+    Effect.gen(function* () {
+      const pull = yield* IntakePull;
+      const store = yield* BoardStore;
+      intake.ackFailures.push(new IntakeClientError({ message: "connection closed" }));
+
+      const deliver = (reply: ReadonlyArray<NewIntake>) =>
+        Effect.gen(function* () {
+          const running = yield* Effect.forkChild(pull.pullNow());
+          yield* Deferred.succeed(yield* Queue.take(intake.calls), reply);
+          yield* Fiber.join(running);
+        });
+
+      // The first ack fails after the commit: the card exists and nothing was acknowledged.
+      yield* deliver([applicationReceived]);
+      assert.equal(yield* Queue.size(intake.acks), 0);
+      const card = (yield* store.listBoard()).cards[0];
+      assert.ok(card);
+      yield* store.moveCard({ cardId: card.id, columnId: "col_handled", actor: "the user" });
+      const before = yield* store.getCard(card.id);
+
+      yield* deliver([applicationReceived]);
+      assert.deepStrictEqual(yield* Queue.take(intake.acks), [applicationReceived.id]);
+      assert.deepStrictEqual(yield* store.getCard(card.id), before);
+      assert.equal((yield* store.listBoard()).cards.length, 1);
+    }),
+  ),
+);
+
+it.effect("an intake whose write rolled back is not acknowledged", () =>
+  withPull((intake) =>
+    Effect.gen(function* () {
+      const pull = yield* IntakePull;
+      const store = yield* BoardStore;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        CREATE TRIGGER fail_one BEFORE INSERT ON intake_item
+        WHEN NEW.intake_ref = 'gmail_bad'
+        BEGIN SELECT RAISE(ABORT, 'disk full'); END
+      `;
+      yield* pull.request();
+      yield* Deferred.succeed(yield* Queue.take(intake.calls), [
+        { ...applicationReceived, id: "gmail_bad" },
+        applicationReceived,
+      ]);
+      assert.deepStrictEqual(yield* Queue.take(intake.acks), [applicationReceived.id]);
+      assert.equal((yield* store.listBoard()).cards.length, 1);
+    }),
+  ),
+);
+
+it.effect("a missing subject gets a neutral title", () =>
+  withPull((intake) =>
+    Effect.gen(function* () {
+      const pull = yield* IntakePull;
+      const store = yield* BoardStore;
+      yield* pull.request();
+      yield* Deferred.succeed(yield* Queue.take(intake.calls), [
+        { id: "gmail_nosubject", sourceType: "gmail", subject: "  ", snippet: "Hello" },
+      ]);
+      yield* Queue.take(intake.acks);
+      assert.deepStrictEqual(
+        (yield* store.listBoard()).cards.map((card) => card.title),
+        ["(No subject)"],
+      );
+    }),
+  ),
+);

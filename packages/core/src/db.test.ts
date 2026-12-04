@@ -131,15 +131,7 @@ it.layer(memoryDb)((it) => {
       );
       assert.deepStrictEqual(
         tables.map((row) => row.name),
-        [
-          "board_card",
-          "board_column",
-          "dispatch_rule",
-          "duty_bot",
-          "effect_sql_migrations",
-          "intake_event",
-          "intake_item",
-        ],
+        ["board_card", "board_column", "effect_sql_migrations", "intake_event", "intake_item"],
       );
       const migrations = yield* Schema.decodeUnknownEffect(Schema.Array(MigrationRow))(
         yield* sql`
@@ -173,8 +165,13 @@ it.effect("a file-backed core.db migrated twice is a no-op", () =>
         const sql = yield* SqlClient.SqlClient;
         yield* sql`DELETE FROM board_column WHERE id = 'col_handled'`;
         yield* sql`
-          INSERT INTO duty_bot (id, name, mcp_endpoint, enabled)
-          VALUES ('bot_kept', 'Kept bot', 'stdio://kept', 1)
+          INSERT INTO intake_item (
+            id, intake_ref, kind, title, summary, intake_status, created_at, updated_at
+          )
+          VALUES (
+            'item_kept', 'ref_kept', 'gmail', 'Kept item', 'Kept summary', 'new',
+            '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+          )
         `;
       }),
     );
@@ -196,18 +193,18 @@ it.effect("a file-backed core.db migrated twice is a no-op", () =>
       columns.map((row) => row.id),
       ["col_needs_you", "col_new"],
     );
-    const bots = yield* withSql(
+    const items = yield* withSql(
       filename,
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return yield* Schema.decodeUnknownEffect(Schema.Array(IdRow))(
-          yield* sql`SELECT id FROM duty_bot ORDER BY id`,
+          yield* sql`SELECT id FROM intake_item ORDER BY id`,
         );
       }),
     );
     assert.deepStrictEqual(
-      bots.map((row) => row.id),
-      ["bot_kept"],
+      items.map((row) => row.id),
+      ["item_kept"],
     );
     assert.deepStrictEqual(yield* migrationRows(filename), recordedMigrations(coreMigrations));
   }),
@@ -241,8 +238,13 @@ it.effect("a core.db at version N upgrades to N+1", () =>
         const sql = yield* SqlClient.SqlClient;
         yield* sql`DELETE FROM board_column WHERE id = 'col_new'`;
         yield* sql`
-          INSERT INTO duty_bot (id, name, mcp_endpoint, enabled)
-          VALUES ('bot_kept', 'Kept bot', 'stdio://kept', 1)
+          INSERT INTO intake_item (
+            id, intake_ref, kind, title, summary, intake_status, created_at, updated_at
+          )
+          VALUES (
+            'item_kept', 'ref_kept', 'gmail', 'Kept item', 'Kept summary', 'new',
+            '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+          )
         `;
       }),
     );
@@ -265,18 +267,18 @@ it.effect("a core.db at version N upgrades to N+1", () =>
       columns.map((row) => row.id),
       ["col_handled", "col_needs_you"],
     );
-    const bots = yield* withSql(
+    const items = yield* withSql(
       filename,
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return yield* Schema.decodeUnknownEffect(Schema.Array(IdRow))(
-          yield* sql`SELECT id FROM duty_bot ORDER BY id`,
+          yield* sql`SELECT id FROM intake_item ORDER BY id`,
         );
       }),
     );
     assert.deepStrictEqual(
-      bots.map((row) => row.id),
-      ["bot_kept"],
+      items.map((row) => row.id),
+      ["item_kept"],
     );
     const probe = yield* withSql(
       filename,
@@ -293,5 +295,160 @@ it.effect("a core.db at version N upgrades to N+1", () =>
     const again = yield* runMigrations(filename, withSample);
     assert.deepStrictEqual([...again], []);
     assert.equal((yield* tableNames(filename)).includes("schema_probe"), true);
+  }),
+);
+
+/** The `0001_initial` schema as a core.db had it before `0002`, for upgrade tests. */
+const versionOne = { "0001_initial": coreMigrations["0001_initial"] } as typeof coreMigrations;
+
+const insertV1Item = (id: string, ref: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO intake_item (
+        id, intake_ref, kind, title, summary, intake_status, duty_bot, created_at, updated_at
+      )
+      VALUES (
+        ${id}, ${ref}, 'gmail', 'Application received — Example Co', 'Thanks', 'needs-you',
+        'bot_example', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z'
+      )
+    `;
+    yield* sql`
+      INSERT INTO board_card (id, intake_item_id, column_id, rank, title, updated_at)
+      VALUES (${`card_${id}`}, ${id}, 'col_needs_you', '000000000001', 'Kept card', '2026-01-02T00:00:00Z')
+    `;
+    yield* sql`
+      INSERT INTO intake_event (id, intake_item_id, card_id, type, actor, payload, at)
+      VALUES (${`evt_${id}`}, ${id}, ${`card_${id}`}, 'received', 'hoppy-core', '{}', '2026-01-01T00:00:00Z')
+    `;
+  });
+
+const Counts = Schema.Struct({
+  items: Schema.Number,
+  cards: Schema.Number,
+  events: Schema.Number,
+  columns: Schema.Number,
+});
+
+const counts = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* Schema.decodeUnknownEffect(Schema.Array(Counts))(
+    yield* sql`
+      SELECT
+        (SELECT COUNT(*) FROM intake_item) AS items,
+        (SELECT COUNT(*) FROM board_card) AS cards,
+        (SELECT COUNT(*) FROM intake_event) AS events,
+        (SELECT COUNT(*) FROM board_column) AS columns
+    `,
+  );
+  return rows[0];
+});
+
+it.effect("0002 upgrades a version-1 core.db, keeps its rows and drops the dispatch schema", () =>
+  Effect.gen(function* () {
+    const filename = yield* tempDatabase;
+    yield* runMigrations(filename, versionOne);
+    yield* withSql(
+      filename,
+      Effect.gen(function* () {
+        yield* insertV1Item("item_a", "ref_a");
+        yield* insertV1Item("item_b", "ref_b");
+      }),
+    );
+    assert.equal((yield* tableNames(filename)).includes("duty_bot"), true);
+
+    yield* openLive(filename);
+
+    assert.deepStrictEqual(yield* migrationRows(filename), [
+      { migrationId: 1, name: "initial" },
+      { migrationId: 2, name: "intake_ref_unique" },
+    ]);
+    assert.deepStrictEqual(yield* tableNames(filename), [
+      "board_card",
+      "board_column",
+      "effect_sql_migrations",
+      "intake_event",
+      "intake_item",
+    ]);
+    const after = yield* withSql(
+      filename,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const columnNames = yield* Schema.decodeUnknownEffect(Schema.Array(NameRow))(
+          yield* sql`SELECT name FROM pragma_table_info('intake_item') ORDER BY cid`,
+        );
+        return { columnNames: columnNames.map((row) => row.name), counts: yield* counts };
+      }),
+    );
+    assert.deepStrictEqual(after.columnNames, [
+      "id",
+      "intake_ref",
+      "kind",
+      "title",
+      "summary",
+      "intake_status",
+      "created_at",
+      "updated_at",
+    ]);
+    assert.deepStrictEqual(after.counts, { items: 2, cards: 2, events: 2, columns: 3 });
+
+    // A second open (a restart) changes nothing.
+    yield* openLive(filename);
+    assert.deepStrictEqual(yield* withSql(filename, counts), {
+      items: 2,
+      cards: 2,
+      events: 2,
+      columns: 3,
+    });
+  }),
+);
+
+it.effect("a second intake item cannot reuse an intake reference", () =>
+  Effect.gen(function* () {
+    const filename = yield* tempDatabase;
+    yield* openLive(filename);
+    const insert = (id: string) =>
+      withSql(
+        filename,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            INSERT INTO intake_item (
+              id, intake_ref, kind, title, summary, intake_status, created_at, updated_at
+            )
+            VALUES (${id}, 'ref_same', 'gmail', 'T', 'S', 'new', 'now', 'now')
+          `;
+        }),
+      );
+    yield* insert("item_1");
+    const second = yield* Effect.result(insert("item_2"));
+    assert.equal(second._tag, "Failure");
+  }),
+);
+
+it.effect("0002 refuses a core.db that already holds duplicate intake references", () =>
+  Effect.gen(function* () {
+    const filename = yield* tempDatabase;
+    yield* runMigrations(filename, versionOne);
+    yield* withSql(
+      filename,
+      Effect.gen(function* () {
+        yield* insertV1Item("item_a", "ref_same");
+        yield* insertV1Item("item_b", "ref_same");
+      }),
+    );
+
+    const upgraded = yield* Effect.result(openLive(filename));
+    assert.equal(upgraded._tag, "Failure");
+
+    // The failed migration rolled back: still version 1, nothing dropped, nothing lost.
+    assert.deepStrictEqual(yield* migrationRows(filename), [{ migrationId: 1, name: "initial" }]);
+    assert.equal((yield* tableNames(filename)).includes("duty_bot"), true);
+    assert.deepStrictEqual(yield* withSql(filename, counts), {
+      items: 2,
+      cards: 2,
+      events: 2,
+      columns: 3,
+    });
   }),
 );

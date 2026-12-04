@@ -1,21 +1,49 @@
 import { Board } from "@hoppy/shared";
 import { Effect, Layer } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
-import { BoardReadError, BoardStore } from "./board-store.ts";
+import {
+  BoardReadError,
+  BoardStore,
+  CardDetail,
+  GetCardFailure,
+  GetCardRequest,
+  MoveCardFailure,
+  MoveCardRequest,
+} from "./board-store.ts";
+import { IntakePull } from "./pull.ts";
 
 const ListBoard = Tool.make("list_board", {
-  description: "List Hoppy board columns and cards.",
+  description:
+    "List Hoppy board columns and cards. Starts an intake pull in the background; new cards show on a later read.",
   success: Board,
   failure: BoardReadError,
 });
 
-const CoreTools = Toolkit.make(ListBoard);
+const GetCard = Tool.make("get_card", {
+  description: "Read one board card with its intake item and event log.",
+  parameters: GetCardRequest,
+  success: CardDetail,
+  failure: GetCardFailure,
+});
+
+const MoveCard = Tool.make("move_card", {
+  description:
+    "Move a board card to a column. Saves the column, intake status and one event together. The actor is a label, not an identity.",
+  parameters: MoveCardRequest,
+  success: CardDetail,
+  failure: MoveCardFailure,
+});
+
+const CoreTools = Toolkit.make(ListBoard, GetCard, MoveCard);
 
 const handlers = Layer.unwrap(
   Effect.gen(function* () {
     const store = yield* BoardStore;
+    const pull = yield* IntakePull;
     return CoreTools.toLayer({
-      list_board: () => store.listBoard(),
+      list_board: () => pull.request().pipe(Effect.andThen(store.listBoard())),
+      get_card: ({ cardId }) => store.getCard(cardId),
+      move_card: (request) => store.moveCard(request),
     });
   }),
 );

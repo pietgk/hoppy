@@ -73,11 +73,25 @@ const migration0001Initial = Effect.gen(function* () {
 }).pipe(Effect.asVoid);
 
 /**
+ * One intake item per canonical intake id, and no dispatch schema in v1 (ADR 0006).
+ * The unique index fails the migration, and so rolls it back, if two rows already share a
+ * reference: neither can be chosen to keep without losing a card's history.
+ */
+const migration0002IntakeRef = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE UNIQUE INDEX intake_item_intake_ref ON intake_item (intake_ref)`;
+  yield* sql`ALTER TABLE intake_item DROP COLUMN duty_bot`;
+  yield* sql`DROP TABLE IF EXISTS dispatch_rule`;
+  yield* sql`DROP TABLE IF EXISTS duty_bot`;
+}).pipe(Effect.asVoid);
+
+/**
  * Ordered migrations for core.db. Keys are `<id>_<name>`.
- * `0001_initial` is the current schema and the v1 board column seed.
+ * `0001_initial` is frozen: the first schema and the v1 board column seed.
  */
 export const coreMigrations: Record<string, Effect.Effect<void, SqlError, SqlClient.SqlClient>> = {
   "0001_initial": migration0001Initial,
+  "0002_intake_ref_unique": migration0002IntakeRef,
 };
 
 /** Path to core.db. Missing values use an in-memory database. */
