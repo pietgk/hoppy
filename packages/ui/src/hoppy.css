@@ -138,6 +138,17 @@ h1 {
   margin: 6px 0 0;
 }
 
+[role="alert"] {
+  color: #fda4af;
+  margin: 0 0 14px;
+}
+
+/* The workbench index is a link list on this dark page. */
+#root > main a,
+#root > main a:visited {
+  color: var(--txt);
+}
+
 @media (max-width: 900px) {
   .board,
   .questions {
