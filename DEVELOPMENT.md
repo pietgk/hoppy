@@ -95,7 +95,7 @@ Hoppy intake canonicalizes stored raw intakes and returns undelivered rows oldes
 
 ## Gmail intake source
 
-Hoppy intake fetches one Gmail label into `intake.db`. Copy `.env.example` to `.env` and fill the values on your machine. `.env` is gitignored. Do not commit tokens or mailbox contents.
+Hoppy intake fetches one Gmail label into `intake.db`. Copy `.env.example` to `.env`, fill the client id and secret on your machine, then run `pnpm gmail:auth` to add the refresh token. `.env` is gitignored. Do not commit tokens or mailbox contents.
 
 | Variable              | Role                                                                           |
 | --------------------- | ------------------------------------------------------------------------------ |
@@ -105,7 +105,9 @@ Hoppy intake fetches one Gmail label into `intake.db`. Copy `.env.example` to `.
 | `GMAIL_LABEL_IN`      | Label to fetch. Default `Hoppy/In`. Read when the intake source layer is built |
 | `GMAIL_LABEL_HANDLED` | Reserved for label write-back. This fetch does not read it                     |
 
-Create the label in Gmail before the first fetch. Create an OAuth client in Google Cloud, enable the Gmail API, and obtain a refresh token locally for the scope `https://www.googleapis.com/auth/gmail.readonly`. Put the client id, client secret, and refresh token in `.env` only.
+Create the label in Gmail before the first fetch. Create a Desktop OAuth client in Google Cloud, enable the Gmail API, and add the test account under the OAuth audience. Put the client id and client secret in `.env` (`GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`).
+
+Run `pnpm gmail:auth` once. It opens Google sign-in in the browser, asks for both `https://www.googleapis.com/auth/gmail.readonly` (fetch) and `https://www.googleapis.com/auth/gmail.modify` (label write-back), and writes `GMAIL_REFRESH_TOKEN` into `.env` with mode 0600. The script never prints the token or the client secret. Google issues a refresh token only when the consent screen is shown, so the script asks for consent every time. A token with only `gmail.readonly` fetches, and its write-backs fail.
 
 The live client reads Gmail configuration through Effect `Config`, caches the access token in memory, lists messages for that label, and stores the mailbox history id in `fetch_cursor`. The next fetch resumes from that cursor. An expired history id lists the label again and records that on `fetch_cursor`. Quota and server errors are retried; a rejected token is not. See [ADR 0005](docs/decisions/0005-gmail-fetch-cursor.md) and [ADR 0008](docs/decisions/0008-effect-conventions.md).
 

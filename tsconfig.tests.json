@@ -9,6 +9,7 @@
     "packages/*/src/**/*.test.ts",
     "tests/**/*.test.ts",
     "tests/fake-intake-server.ts",
-    "tests/scripted-intake-server.ts"
+    "tests/scripted-intake-server.ts",
+    "scripts/**/*.ts"
   ]
 }
