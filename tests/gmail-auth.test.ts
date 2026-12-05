@@ -1,0 +1,273 @@
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  buildAuthUrl,
+  exchangeCode,
+  gmailScopes,
+  missingScopes,
+  parseEnvText,
+  runGmailAuth,
+  setEnvValue,
+} from "../scripts/gmail-auth-core.ts";
+
+// Synthetic values. Not real credentials.
+const fixtureClientId = "123456-fixture.apps.googleusercontent.com";
+const fixtureClientSecret = "fixture-client-secret";
+const fixtureRefreshToken = "1//fixture-refresh-token";
+const readonlyScope = "https://www.googleapis.com/auth/gmail.readonly";
+const modifyScope = "https://www.googleapis.com/auth/gmail.modify";
+
+const envFixture = [
+  "# Local settings. Synthetic values.",
+  "HOPPY_CORE_DB_PATH=:memory:",
+  `GMAIL_CLIENT_ID=${fixtureClientId}`,
+  `GMAIL_CLIENT_SECRET=${fixtureClientSecret}`,
+  "GMAIL_REFRESH_TOKEN=",
+  "GMAIL_LABEL_IN=Hoppy/In",
+  "",
+].join("\n");
+
+const tokenResponse = (overrides: Record<string, unknown> = {}) =>
+  new Response(
+    JSON.stringify({
+      access_token: "fixture-access-token",
+      refresh_token: fixtureRefreshToken,
+      scope: `${readonlyScope} ${modifyScope}`,
+      token_type: "Bearer",
+      ...overrides,
+    }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+
+describe("gmail auth URL", () => {
+  it("asks offline for both Gmail scopes through the loopback redirect, without the client secret", () => {
+    const url = new URL(
+      buildAuthUrl({
+        clientId: fixtureClientId,
+        redirectUri: "http://127.0.0.1:53000/",
+        state: "fixture-state",
+      }),
+    );
+
+    expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(url.searchParams.get("scope")).toBe(`${readonlyScope} ${modifyScope}`);
+    expect(url.searchParams.get("access_type")).toBe("offline");
+    expect(url.searchParams.get("prompt")).toBe("consent");
+    expect(url.searchParams.get("redirect_uri")).toBe("http://127.0.0.1:53000/");
+    expect(url.searchParams.get("state")).toBe("fixture-state");
+    expect(url.searchParams.has("client_secret")).toBe(false);
+  });
+
+  it("names the two scopes Hoppy needs", () => {
+    expect(gmailScopes).toEqual([readonlyScope, modifyScope]);
+  });
+});
+
+describe("env file helpers", () => {
+  it("reads KEY=value lines, skipping comments and blanks and unquoting values", () => {
+    const values = parseEnvText(
+      [
+        "# comment",
+        "",
+        'GMAIL_CLIENT_ID="quoted-id"',
+        "GMAIL_CLIENT_SECRET='single'",
+        "BARE=plain",
+      ].join("\n"),
+    );
+
+    expect(values.get("GMAIL_CLIENT_ID")).toBe("quoted-id");
+    expect(values.get("GMAIL_CLIENT_SECRET")).toBe("single");
+    expect(values.get("BARE")).toBe("plain");
+    expect(values.has("# comment")).toBe(false);
+  });
+
+  it("replaces the existing refresh token line and keeps every other line", () => {
+    const next = setEnvValue(envFixture, "GMAIL_REFRESH_TOKEN", fixtureRefreshToken);
+
+    expect(next).toBe(
+      envFixture.replace("GMAIL_REFRESH_TOKEN=\n", `GMAIL_REFRESH_TOKEN=${fixtureRefreshToken}\n`),
+    );
+  });
+
+  it("appends a key that is absent, once, with no stray blank lines", () => {
+    const once = setEnvValue("GMAIL_CLIENT_ID=abc\n\n", "GMAIL_REFRESH_TOKEN", "1//token");
+    const twice = setEnvValue(once, "GMAIL_REFRESH_TOKEN", "1//token");
+
+    expect(once).toBe("GMAIL_CLIENT_ID=abc\nGMAIL_REFRESH_TOKEN=1//token\n");
+    expect(twice).toBe(once);
+  });
+});
+
+describe("granted scopes", () => {
+  it("reports the Gmail scope a token response left out", () => {
+    expect(missingScopes(readonlyScope)).toEqual([modifyScope]);
+  });
+
+  it("reports nothing missing when both scopes were granted", () => {
+    expect(missingScopes(`${modifyScope} ${readonlyScope}`)).toEqual([]);
+  });
+});
+
+describe("token exchange", () => {
+  it("sends the code and client secret in the request body and returns the refresh token", async () => {
+    const seen: Array<{ url: string; body: string }> = [];
+    const result = await exchangeCode({
+      code: "fixture-code",
+      clientId: fixtureClientId,
+      clientSecret: fixtureClientSecret,
+      redirectUri: "http://127.0.0.1:53000/",
+      fetch: async (url, init) => {
+        seen.push({ url: String(url), body: String(init?.body) });
+        return tokenResponse();
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.refreshToken).toBe(fixtureRefreshToken);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.url).toBe("https://oauth2.googleapis.com/token");
+    const body = new URLSearchParams(seen[0]?.body);
+    expect(body.get("grant_type")).toBe("authorization_code");
+    expect(body.get("code")).toBe("fixture-code");
+    expect(body.get("client_secret")).toBe(fixtureClientSecret);
+  });
+
+  it("fails when Google grants only gmail.readonly, so write-back would later fail", async () => {
+    const result = await exchangeCode({
+      code: "fixture-code",
+      clientId: fixtureClientId,
+      clientSecret: fixtureClientSecret,
+      redirectUri: "http://127.0.0.1:53000/",
+      fetch: async () => tokenResponse({ scope: readonlyScope }),
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toContain(modifyScope);
+  });
+
+  it("fails with a message that says to revoke access when no refresh token came back", async () => {
+    const result = await exchangeCode({
+      code: "fixture-code",
+      clientId: fixtureClientId,
+      clientSecret: fixtureClientSecret,
+      redirectUri: "http://127.0.0.1:53000/",
+      fetch: async () => tokenResponse({ refresh_token: undefined }),
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toContain("no refresh token");
+  });
+
+  it("fails without echoing the response body when Google rejects the code", async () => {
+    const result = await exchangeCode({
+      code: "fixture-code",
+      clientId: fixtureClientId,
+      clientSecret: fixtureClientSecret,
+      redirectUri: "http://127.0.0.1:53000/",
+      fetch: async () =>
+        new Response(
+          JSON.stringify({ error: "invalid_grant", error_description: "fixture-secret-echo" }),
+          {
+            status: 400,
+          },
+        ),
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toBe(
+        "Google token request failed with status 400 (invalid_grant).",
+      );
+      expect(result.error.message).not.toContain("fixture-secret-echo");
+    }
+  });
+});
+
+describe("runGmailAuth", () => {
+  let directory: string;
+  let envPath: string;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "gmail-auth-test-"));
+    envPath = join(directory, ".env");
+  });
+
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it("signs in through the loopback callback and writes the refresh token without logging it", async () => {
+    await writeFile(envPath, envFixture);
+    const logged: string[] = [];
+    const tokenBodies: string[] = [];
+
+    const result = await runGmailAuth({
+      envPath,
+      log: (line) => logged.push(line),
+      fetch: async (_url, init) => {
+        tokenBodies.push(String(init?.body));
+        return tokenResponse();
+      },
+      openBrowser: (authUrl) => {
+        // Stands in for the captain's browser: Google redirects to the loopback address with a code.
+        const url = new URL(authUrl);
+        const redirect = new URL(url.searchParams.get("redirect_uri") ?? "");
+        redirect.searchParams.set("code", "fixture-code");
+        redirect.searchParams.set("state", url.searchParams.get("state") ?? "");
+        void fetch(redirect);
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    const written = await readFile(envPath, "utf8");
+    expect(written).toBe(
+      envFixture.replace("GMAIL_REFRESH_TOKEN=\n", `GMAIL_REFRESH_TOKEN=${fixtureRefreshToken}\n`),
+    );
+    expect((await stat(envPath)).mode & 0o777).toBe(0o600);
+    expect(tokenBodies).toHaveLength(1);
+    expect(logged.join("\n")).not.toContain(fixtureRefreshToken);
+    expect(logged.join("\n")).not.toContain(fixtureClientSecret);
+  });
+
+  it("rejects a callback whose state does not match this run and leaves .env unchanged", async () => {
+    await writeFile(envPath, envFixture);
+
+    const result = await runGmailAuth({
+      envPath,
+      log: () => {},
+      fetch: async () => tokenResponse(),
+      openBrowser: (authUrl) => {
+        const redirect = new URL(new URL(authUrl).searchParams.get("redirect_uri") ?? "");
+        redirect.searchParams.set("code", "fixture-code");
+        redirect.searchParams.set("state", "wrong-state");
+        void fetch(redirect);
+      },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(await readFile(envPath, "utf8")).toBe(envFixture);
+  });
+
+  it("fails before opening a browser when the client secret is not set", async () => {
+    await writeFile(
+      envPath,
+      envFixture.replace(`GMAIL_CLIENT_SECRET=${fixtureClientSecret}`, "GMAIL_CLIENT_SECRET="),
+    );
+    let opened = false;
+
+    const result = await runGmailAuth({
+      envPath,
+      log: () => {},
+      fetch: async () => tokenResponse(),
+      openBrowser: () => {
+        opened = true;
+      },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(opened).toBe(false);
+    if (!result.ok) expect(result.error.message).toContain("GMAIL_CLIENT_SECRET");
+  });
+});
