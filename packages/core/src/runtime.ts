@@ -6,6 +6,7 @@ import { CoreDbLive } from "./db.ts";
 import { IntakeClientLive } from "./intake-client.ts";
 import { IntakePullLive, IntakePullTimer } from "./pull.ts";
 import { CoreServer } from "./server.ts";
+import { WritebackRunnerLive, WritebackTimer } from "./writeback.ts";
 
 const board = BoardStoreLive.pipe(
   Layer.provide(SecureRandom.layerWebCrypto),
@@ -15,7 +16,15 @@ const board = BoardStoreLive.pipe(
 /** Board store plus the pull that fills it. The pull needs an `IntakeClient`. */
 export const CorePull = IntakePullLive.pipe(Layer.provideMerge(board));
 
-const pullStack = IntakePullTimer.pipe(Layer.provideMerge(CorePull));
+/** Write-back runner over the board's database. It needs an `IntakeClient`. */
+export const CoreWriteback = WritebackRunnerLive.pipe(
+  Layer.provide(SecureRandom.layerWebCrypto),
+  Layer.provideMerge(CorePull),
+);
+
+const pullStack = Layer.mergeAll(IntakePullTimer, WritebackTimer).pipe(
+  Layer.provideMerge(CoreWriteback),
+);
 
 /** Hoppy core composition root. Stdout is the MCP stream. */
 export const CoreLive = CoreServer.pipe(

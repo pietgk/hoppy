@@ -21,11 +21,15 @@ export {
   IntakeList,
   IntakeReadError,
   ListIntakesRequest,
+  ProcessWritebacksRequest,
+  ProcessWritebacksResult,
   RequestWritebackRequest,
   RequestWritebackResult,
   UnknownIntake,
   UnknownWritebackTarget,
   WritebackAction,
+  WritebackState,
+  WritebackStatus,
 } from "./intake-tools.ts";
 export {
   canTransition,

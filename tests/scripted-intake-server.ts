@@ -1,9 +1,10 @@
+import { appendFileSync } from "node:fs";
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { ConfigProvider, Layer } from "effect";
 import { IntakeTest } from "../packages/intake/src/runtime.ts";
 import { IntakeServer } from "../packages/intake/src/server.ts";
 import { withStderrLogs } from "../packages/intake/src/stderr-logger.ts";
-import { scriptedGmail } from "./gmail-http-script.ts";
+import { newMailbox, scriptedGmail } from "./gmail-http-script.ts";
 
 const env = {
   HOPPY_INTAKE_DB_PATH: process.env.HOPPY_INTAKE_DB_PATH ?? ":memory:",
@@ -12,8 +13,16 @@ const env = {
   GMAIL_REFRESH_TOKEN: "example-refresh-token",
   GMAIL_LABEL_IN: "Hoppy/In",
 };
+/** The parent reads these lines to see what Hoppy intake asked the scripted mailbox to change. */
+const writeLog = process.env.SCRIPTED_GMAIL_WRITE_LOG;
+const mailbox = {
+  ...newMailbox(),
+  onWrite: (entry: { path: string; body: unknown }) => {
+    if (writeLog !== undefined) appendFileSync(writeLog, `${JSON.stringify(entry)}\n`);
+  },
+};
 const intake = IntakeTest.pipe(
-  Layer.provide(scriptedGmail([], [], "single")),
+  Layer.provide(scriptedGmail([], [], "single", mailbox)),
   Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))),
 );
 withStderrLogs(

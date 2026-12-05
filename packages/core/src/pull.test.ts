@@ -38,6 +38,10 @@ const makeIntake = Effect.gen(function* () {
         if (failure !== undefined) return yield* failure;
         yield* Queue.offer(acks, ids);
       }),
+    requestMarkHandled: () =>
+      Effect.fail(new IntakeClientError({ message: "write-back is not under test here" })),
+    processWritebacks: () =>
+      Effect.fail(new IntakeClientError({ message: "write-back is not under test here" })),
   });
   return { client, calls, acks, ackFailures };
 });

@@ -1,8 +1,8 @@
-import type { IntakeSourceType } from "@hoppy/shared";
+import type { IntakeSourceType, WritebackAction } from "@hoppy/shared";
 import { Context, Effect, Layer, Schema } from "effect";
 import type { RawIntake } from "./dedupe.ts";
 import { GmailClient, GmailMessage } from "./gmail-client.ts";
-import { gmailLabel } from "./gmail-config.ts";
+import { gmailLabel, gmailLabelHandled } from "./gmail-config.ts";
 import { describeFetchFailure, fetchGmailNew, gmailSourceId } from "./gmail-source.ts";
 import { RawIntakeRepo } from "./raw-intake-repo.ts";
 
@@ -34,6 +34,14 @@ export interface IntakeSource {
   readonly fetchNew: (
     cursor: string | null,
   ) => Effect.Effect<ReadonlyArray<RawIntake>, IntakeSourceError>;
+  /**
+   * Makes the origin show the outcome of an action on one item. The origin is a view of
+   * Hoppy core's state, never its source (ADR 0001). Applying an action twice is harmless.
+   */
+  readonly applyWriteback: (
+    externalId: string,
+    action: typeof WritebackAction.Type,
+  ) => Effect.Effect<void, IntakeSourceError>;
 }
 
 export class IntakeSources extends Context.Service<
@@ -50,6 +58,7 @@ export const IntakeSourcesLive = Layer.effect(
     const gmailClient = yield* GmailClient;
     const repo = yield* RawIntakeRepo;
     const labelIn = yield* gmailLabel;
+    const labelHandled = yield* gmailLabelHandled;
     const gmail: IntakeSource = {
       id: gmailSourceId,
       type: "gmail",
@@ -62,6 +71,13 @@ export const IntakeSourcesLive = Layer.effect(
       },
       fetchNew: (cursor) =>
         fetchGmailNew(gmailClient, repo, labelIn, cursor).pipe(
+          Effect.mapError((error) => {
+            const described = describeFetchFailure(error);
+            return new IntakeSourceError({ reason: described.reason, message: described.message });
+          }),
+        ),
+      applyWriteback: (externalId, _action) =>
+        gmailClient.addLabel({ messageId: externalId, label: labelHandled }).pipe(
           Effect.mapError((error) => {
             const described = describeFetchFailure(error);
             return new IntakeSourceError({ reason: described.reason, message: described.message });

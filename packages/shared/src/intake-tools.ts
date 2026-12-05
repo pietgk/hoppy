@@ -23,6 +23,12 @@ export const AckIntakesRequest = Schema.Struct({
 });
 export const AckIntakesResult = Schema.Struct({ ids: Schema.Array(Schema.String) });
 export const WritebackAction = Schema.Literal("mark-handled");
+/**
+ * `pending` also covers a request whose last attempt failed and will be tried again;
+ * `failed` is final, after the attempt limit.
+ */
+export const WritebackStatus = Schema.Literals(["pending", "done", "failed"]);
+export type WritebackStatus = typeof WritebackStatus.Type;
 export const RequestWritebackRequest = Schema.Struct({
   sourceId: Schema.String,
   externalId: Schema.String,
@@ -33,8 +39,19 @@ export const RequestWritebackResult = Schema.Struct({
   sourceId: Schema.String,
   externalId: Schema.String,
   action: WritebackAction,
-  status: Schema.Literal("pending"),
+  status: WritebackStatus,
 });
+export const ProcessWritebacksRequest = Schema.Struct({
+  ids: Schema.Array(Schema.String).check(Schema.isMaxLength(100)),
+});
+export const WritebackState = Schema.Struct({
+  id: Schema.String,
+  status: WritebackStatus,
+  attempts: Schema.Int,
+  lastError: Schema.NullOr(Schema.String),
+});
+export type WritebackState = typeof WritebackState.Type;
+export const ProcessWritebacksResult = Schema.Struct({ writebacks: Schema.Array(WritebackState) });
 export class IntakeReadError extends Schema.TaggedError<IntakeReadError>()("IntakeReadError", {
   message: Schema.String,
 }) {}

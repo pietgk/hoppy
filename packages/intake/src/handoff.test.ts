@@ -93,6 +93,7 @@ it.effect("issue 3: MCP registers the four intake tools and rejects invalid limi
       "ack_intakes",
       "get_intake",
       "list_new_intakes",
+      "process_writebacks",
       "request_writeback",
     ]);
     const listed = yield* client.callTool({ name: "list_new_intakes", arguments: {} });

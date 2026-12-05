@@ -11,6 +11,7 @@ import {
   MoveCardRequest,
 } from "./board-store.ts";
 import { IntakePull } from "./pull.ts";
+import { WritebackRunner } from "./writeback.ts";
 
 const ListBoard = Tool.make("list_board", {
   description:
@@ -28,7 +29,7 @@ const GetCard = Tool.make("get_card", {
 
 const MoveCard = Tool.make("move_card", {
   description:
-    "Move a board card to a column. Saves the column, intake status and one event together. The actor is a label, not an identity.",
+    "Move a board card to a column. Saves the column, intake status and one event together. A card moved to Handled also starts a write-back that labels its source message. The actor is a label, not an identity.",
   parameters: MoveCardRequest,
   success: CardDetail,
   failure: MoveCardFailure,
@@ -42,10 +43,11 @@ const handlers = Layer.unwrap(
   Effect.gen(function* () {
     const store = yield* BoardStore;
     const pull = yield* IntakePull;
+    const writeback = yield* WritebackRunner;
     return CoreTools.toLayer({
       list_board: () => pull.request().pipe(Effect.andThen(store.listBoard())),
       get_card: ({ cardId }) => store.getCard(cardId),
-      move_card: (request) => store.moveCard(request),
+      move_card: (request) => store.moveCard(request).pipe(Effect.tap(() => writeback.request())),
     });
   }),
 );

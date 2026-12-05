@@ -104,6 +104,12 @@ The workbench is a page on that same dev server. `/__workbench` lists the Cases.
 
 Hoppy intake canonicalizes stored raw intakes and returns undelivered rows oldest first. `list_new_intakes` accepts a limit from 1 to 100 and defaults to 100. Delivery is at least once: core acknowledges committed rows with `ack_intakes`, and an unacknowledged row appears again. A Gmail fetch failure fails the list call and leaves the backlog waiting.
 
+## Label write-back
+
+Moving a board card to Handled, from the UI or an MCP client through `move_card`, labels its Gmail message `Hoppy/Handled`. Core then asks Hoppy intake to queue the request (`request_writeback`) and has intake apply it (`process_writebacks`). Intake creates the label if the mailbox has none, adds it to the message, and removes nothing. Gmail is a view of the board and never the source of truth ([ADR 0001](docs/decisions/0001-routing-log-in-hoppy-core.md)).
+
+Every step is a row in core's append-only `intake_event` log: `received`, `column_changed`, `writeback_requested`, then `writeback_labeled` or `writeback_failed`. `writeback_queue` in `intake.db` holds `status`, `attempts`, `last_error` and `updated_at`, and allows one request per source, message and action. A failed attempt keeps the request pending and is tried again on core's 60-second timer, up to five attempts, after which it stays `failed`. See [ADR 0010](docs/decisions/0010-gmail-label-write-back.md).
+
 ## Gmail intake source
 
 Hoppy intake fetches one Gmail label into `intake.db`. Copy `.env.example` to `.env`, fill the client id and secret on your machine, then run `pnpm gmail:auth` to add the refresh token. `.env` is gitignored. Do not commit tokens or mailbox contents.
@@ -114,7 +120,7 @@ Hoppy intake fetches one Gmail label into `intake.db`. Copy `.env.example` to `.
 | `GMAIL_CLIENT_SECRET` | OAuth client secret                                                            |
 | `GMAIL_REFRESH_TOKEN` | Refresh token for the one Gmail account                                        |
 | `GMAIL_LABEL_IN`      | Label to fetch. Default `Hoppy/In`. Read when the intake source layer is built |
-| `GMAIL_LABEL_HANDLED` | Reserved for label write-back. This fetch does not read it                     |
+| `GMAIL_LABEL_HANDLED` | Label that write-back applies to a handled message. Default `Hoppy/Handled`    |
 
 Create the label in Gmail before the first fetch. Create a Desktop OAuth client in Google Cloud, enable the Gmail API, and add the test account under the OAuth audience. Put the client id and client secret in `.env` (`GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`).
 

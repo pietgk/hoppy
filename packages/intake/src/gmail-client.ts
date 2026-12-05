@@ -26,6 +26,8 @@ export const gmailAccessMessages = {
   requestFailed: "Gmail request failed",
   unreadable: "Gmail response could not be read",
   labelMissing: "Gmail label was not found",
+  messageMissing: "Gmail message was not found",
+  labelCreateFailed: "Gmail label could not be created",
   historyRelisted: "Gmail history cursor expired; listed the label again",
   pageLimit: "Gmail list exceeded the page limit",
   rateLimited: "Gmail rate limit was reached",
@@ -168,10 +170,21 @@ export interface GmailFetchInput {
   readonly knownIds: ReadonlyArray<string>;
 }
 
+export interface GmailAddLabelInput {
+  readonly messageId: string;
+  /** Label name. It is created when the mailbox has no such label. */
+  readonly label: string;
+}
+
+type GmailFailure = GmailCredentialsError | GmailAccessError | GmailRateLimited;
+
 export interface GmailClientShape {
-  readonly fetchLabeled: (
-    input: GmailFetchInput,
-  ) => Effect.Effect<GmailPage, GmailCredentialsError | GmailAccessError | GmailRateLimited>;
+  readonly fetchLabeled: (input: GmailFetchInput) => Effect.Effect<GmailPage, GmailFailure>;
+  /**
+   * Adds one label to one message and removes nothing. Adding a label the message already
+   * has succeeds, so a repeated call is harmless. Needs the `gmail.modify` scope.
+   */
+  readonly addLabel: (input: GmailAddLabelInput) => Effect.Effect<void, GmailFailure>;
 }
 
 /** Gmail access. Tests provide a scripted HttpClient; the live layer calls the API. */
@@ -202,6 +215,8 @@ const LabelList = Schema.Struct({
 const Profile = Schema.Struct({
   historyId: Schema.NonEmptyString,
 });
+
+const CreatedLabel = Schema.Struct({ id: Schema.NonEmptyString });
 
 const MessageRef = Schema.Struct({
   id: Schema.String,
@@ -394,6 +409,19 @@ const gmailGet = <S extends Schema.Constraint, E404>(
   notFound: E404,
 ) => execute(client.get(path, { urlParams }), schema, gmailOptions(notFound));
 
+const gmailPost = <S extends Schema.Constraint, E404>(
+  client: HttpClient.HttpClient,
+  path: string,
+  body: unknown,
+  schema: S,
+  notFound: E404,
+) =>
+  execute(
+    client.execute(HttpClientRequest.post(path).pipe(HttpClientRequest.bodyJsonUnsafe(body))),
+    schema,
+    gmailOptions(notFound),
+  );
+
 const blankSecret = (value: Redacted.Redacted<string>): boolean => Redacted.value(value) === "";
 
 const exchangeToken = (client: HttpClient.HttpClient) =>
@@ -470,6 +498,55 @@ const findLabelId = (client: HttpClient.HttpClient, label: string) =>
       );
     }
     return id;
+  });
+
+/**
+ * A 409 means another caller created the label first, so the label is looked up again
+ * instead of failing the write-back.
+ */
+const ensureLabelId = (client: HttpClient.HttpClient, label: string) =>
+  findLabelId(client, label).pipe(
+    Effect.catchIf(
+      (error) =>
+        error._tag === "GmailAccessError" && error.message === gmailAccessMessages.labelMissing,
+      () =>
+        gmailPost(
+          client,
+          "/labels",
+          { name: label, labelListVisibility: "labelShow", messageListVisibility: "show" },
+          CreatedLabel,
+          new GmailAccessError({ message: gmailAccessMessages.labelCreateFailed }),
+        ).pipe(
+          Effect.map((created) => created.id),
+          Effect.catchTag("GmailAccessError", (error) =>
+            error.message === gmailAccessMessages.labelCreateFailed ||
+            error.message === gmailRequestFailed(409)
+              ? findLabelId(client, label)
+              : Effect.fail(error),
+          ),
+        ),
+    ),
+  );
+
+const addLabel = (
+  http: HttpClient.HttpClient,
+  accessToken: Effect.Effect<Redacted.Redacted<string>, GmailFailure>,
+  input: GmailAddLabelInput,
+) =>
+  Effect.gen(function* () {
+    const token = yield* accessToken;
+    const client = http.pipe(
+      HttpClient.mapRequest(HttpClientRequest.prependUrl(gmailRoot)),
+      HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
+    );
+    const labelId = yield* ensureLabelId(client, input.label);
+    yield* gmailPost(
+      client,
+      `/messages/${encodeURIComponent(input.messageId)}/modify`,
+      { addLabelIds: [labelId] },
+      MessageRef,
+      new GmailAccessError({ message: gmailAccessMessages.messageMissing }),
+    );
   });
 
 const listMessageIds = (client: HttpClient.HttpClient, labelId: string) =>
@@ -637,6 +714,7 @@ export const GmailClientLive = Layer.effect(
     );
     return {
       fetchLabeled: (input) => fetchLabeled(timed, accessToken, input),
+      addLabel: (input) => addLabel(timed, accessToken, input),
     };
   }),
 );

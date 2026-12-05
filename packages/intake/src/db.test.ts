@@ -362,3 +362,50 @@ it.effect("0002_raw_intake_identity upgrades a database still at 0001 and a fres
     );
   }),
 );
+
+it.effect(
+  "0003 keeps a queued write-back, drops a repeated request, and enforces one per message",
+  () =>
+    Effect.gen(function* () {
+      const filename = yield* tempDatabase;
+      const { "0003_writeback_progress": _later, ...before } = intakeMigrations;
+      yield* runMigrations(filename, before);
+      yield* withSql(
+        filename,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+          INSERT INTO writeback_queue (id, source_id, external_id, action, status) VALUES
+            ('wb_first', 'src_gmail', 'examplemessage1', 'mark-handled', 'pending'),
+            ('wb_repeat', 'src_gmail', 'examplemessage1', 'mark-handled', 'pending'),
+            ('wb_other', 'src_gmail', 'examplemessage2', 'mark-handled', 'pending')
+        `;
+        }),
+      );
+      yield* openLive(filename);
+      yield* withSql(
+        filename,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const rows = yield* sql`
+          SELECT id, status, attempts, last_error AS lastError, updated_at <> '' AS stamped
+          FROM writeback_queue ORDER BY id
+        `;
+          assert.deepStrictEqual(
+            rows.map((row) => ({ ...row })),
+            [
+              { id: "wb_first", status: "pending", attempts: 0, lastError: null, stamped: 1 },
+              { id: "wb_other", status: "pending", attempts: 0, lastError: null, stamped: 1 },
+            ],
+          );
+          const duplicate = yield* Effect.result(
+            sql`
+            INSERT INTO writeback_queue (id, source_id, external_id, action, status, updated_at)
+            VALUES ('wb_again', 'src_gmail', 'examplemessage1', 'mark-handled', 'pending', 'x')
+          `,
+          );
+          assert.equal(duplicate._tag, "Failure");
+        }),
+      );
+    }),
+);

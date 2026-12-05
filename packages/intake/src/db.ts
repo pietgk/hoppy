@@ -94,6 +94,32 @@ const migration0002RawIntakeIdentity = Effect.gen(function* () {
 }).pipe(Effect.asVoid);
 
 /**
+ * Write-back bookkeeping: attempts, the last failure and when the row last changed, and one
+ * row per source, message and action so a repeated request cannot queue twice.
+ * Rows that already repeat keep the oldest and drop the rest, because the label is applied
+ * once either way. `updated_at` of a row that predates the column is its migration time.
+ */
+const migration0003WritebackProgress = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    DELETE FROM writeback_queue
+    WHERE rowid NOT IN (
+      SELECT MIN(rowid) FROM writeback_queue GROUP BY source_id, external_id, action
+    )
+  `;
+  yield* sql`ALTER TABLE writeback_queue ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0`;
+  yield* sql`ALTER TABLE writeback_queue ADD COLUMN last_error TEXT`;
+  yield* sql`ALTER TABLE writeback_queue ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''`;
+  yield* sql`
+    UPDATE writeback_queue SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  `;
+  yield* sql`
+    CREATE UNIQUE INDEX writeback_queue_request
+    ON writeback_queue (source_id, external_id, action)
+  `;
+}).pipe(Effect.asVoid);
+
+/**
  * Ordered migrations for intake.db. Keys are `<id>_<name>`.
  * `0001_initial` is frozen. Later schema changes are new keys.
  */
@@ -103,6 +129,7 @@ export const intakeMigrations: Record<
 > = {
   "0001_initial": migration0001Initial,
   "0002_raw_intake_identity": migration0002RawIntakeIdentity,
+  "0003_writeback_progress": migration0003WritebackProgress,
 };
 
 /** Path to intake.db. Missing values use an in-memory database. */

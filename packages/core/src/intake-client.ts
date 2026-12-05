@@ -1,5 +1,12 @@
 import { fileURLToPath } from "node:url";
-import { AckIntakesResult, IntakeList } from "@hoppy/shared";
+import {
+  AckIntakesResult,
+  IntakeList,
+  ProcessWritebacksResult,
+  RequestWritebackResult,
+  type WritebackState,
+  type WritebackStatus,
+} from "@hoppy/shared";
 import { Config, Context, Duration, Effect, Exit, Layer, Option, Ref, Schema, Scope } from "effect";
 import { McpClient, McpProtocol } from "effect/ai";
 import { ChildProcess } from "effect/process";
@@ -29,12 +36,29 @@ export const pullLimit = 100;
 /** Longest one call to Hoppy intake may take before core closes the connection to it. */
 export const callTimeout = Duration.seconds(30);
 
+/** What core needs of one canonical intake to ask for a write-back on it. */
+const IntakeOrigin = Schema.Struct({ sourceId: Schema.String, externalId: Schema.String });
+
+/** A write-back request as Hoppy intake holds it. */
+export interface RequestedWriteback {
+  readonly id: string;
+  readonly status: WritebackStatus;
+}
+
 export class IntakeClient extends Context.Service<
   IntakeClient,
   {
     /** Undelivered canonical intakes, oldest first, with display fields filled in. */
     readonly listNew: () => Effect.Effect<ReadonlyArray<NewIntake>, IntakeClientError>;
     readonly ack: (ids: ReadonlyArray<string>) => Effect.Effect<void, IntakeClientError>;
+    /** Asks Hoppy intake to mark the origin of one canonical intake handled. Repeats are safe. */
+    readonly requestMarkHandled: (
+      intakeRef: string,
+    ) => Effect.Effect<RequestedWriteback, IntakeClientError>;
+    /** Has Hoppy intake apply the pending requests among `ids`, and reports each one's status. */
+    readonly processWritebacks: (
+      ids: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<WritebackState>, IntakeClientError>;
   }
 >()("@hoppy/core/IntakeClient") {}
 
@@ -141,8 +165,37 @@ export const IntakeClientLive = Layer.effect(
         }),
       );
 
+    const requestMarkHandled = (intakeRef: string) =>
+      call((mcp) =>
+        Effect.gen(function* () {
+          const origin = yield* mcp.callTool({
+            tool: yield* tool(mcp, "get_intake"),
+            schema: IntakeOrigin,
+            arguments: { id: intakeRef },
+          });
+          const requested = yield* mcp.callTool({
+            tool: yield* tool(mcp, "request_writeback"),
+            schema: RequestWritebackResult,
+            arguments: { ...origin, action: "mark-handled" },
+          });
+          return { id: requested.id, status: requested.status };
+        }),
+      );
+
+    const processWritebacks = (ids: ReadonlyArray<string>) =>
+      call((mcp) =>
+        Effect.gen(function* () {
+          const processed = yield* mcp.callTool({
+            tool: yield* tool(mcp, "process_writebacks"),
+            schema: ProcessWritebacksResult,
+            arguments: { ids: [...ids] },
+          });
+          return processed.writebacks;
+        }),
+      );
+
     yield* Effect.addFinalizer(() => disconnect);
 
-    return { listNew: () => listNew, ack };
+    return { listNew: () => listNew, ack, requestMarkHandled, processWritebacks };
   }),
 );
