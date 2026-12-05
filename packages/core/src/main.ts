@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-import { NodeRuntime } from "@effect/platform-node";
 import { Layer } from "effect";
 import { CoreLive } from "./runtime.ts";
-import { withStderrLogs } from "./stderr-logger.ts";
+import { runStdioMain } from "./stderr-logger.ts";
 
-withStderrLogs(Layer.launch(CoreLive)).pipe(NodeRuntime.runMain);
+runStdioMain("Hoppy core", Layer.launch(CoreLive));
