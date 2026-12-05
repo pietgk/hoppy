@@ -1,5 +1,5 @@
 export {
-  CanonicalIntake,
+  DedupeIntake,
   type DedupeResult,
   dedupeIntakes,
   dedupeKeyFor,

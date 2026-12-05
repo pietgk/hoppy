@@ -1,7 +1,7 @@
 import type { IntakeSourceType } from "@hoppy/shared";
 import { Context, Effect, Layer, Schema } from "effect";
 import type { RawIntake } from "./dedupe.ts";
-import { GmailClient } from "./gmail-client.ts";
+import { GmailClient, GmailMessage } from "./gmail-client.ts";
 import { gmailLabel } from "./gmail-config.ts";
 import { describeFetchFailure, fetchGmailNew, gmailSourceId } from "./gmail-source.ts";
 import { RawIntakeRepo } from "./raw-intake-repo.ts";
@@ -30,6 +30,7 @@ export interface IntakeSource {
   readonly id: string;
   readonly type: IntakeSourceType;
   readonly enabled: boolean;
+  readonly describe: (payload: string) => { readonly title: string; readonly summary: string };
   readonly fetchNew: (
     cursor: string | null,
   ) => Effect.Effect<ReadonlyArray<RawIntake>, IntakeSourceError>;
@@ -53,6 +54,12 @@ export const IntakeSourcesLive = Layer.effect(
       id: gmailSourceId,
       type: "gmail",
       enabled: true,
+      describe: (payload) => {
+        const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(GmailMessage))(payload);
+        return decoded._tag === "Some"
+          ? { title: decoded.value.subject.trim(), summary: decoded.value.snippet }
+          : { title: "", summary: "" };
+      },
       fetchNew: (cursor) =>
         fetchGmailNew(gmailClient, repo, labelIn, cursor).pipe(
           Effect.mapError((error) => {

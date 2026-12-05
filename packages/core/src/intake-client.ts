@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { AckIntakesResult, IntakeList } from "@hoppy/shared";
 import { Config, Context, Duration, Effect, Exit, Layer, Option, Ref, Schema, Scope } from "effect";
 import { McpClient, McpProtocol } from "effect/ai";
 import { ChildProcess } from "effect/process";
@@ -12,18 +13,15 @@ export class IntakeClientError extends Schema.TaggedError<IntakeClientError>()(
 /**
  * One undelivered canonical intake as Hoppy intake lists it. The shape follows the
  * `list_new_intakes`, `get_intake` and `ack_intakes` contract of the intake handoff (ADR 0006).
- * Subject and snippet are absent when the source had none.
+ * Empty display fields are permitted when the source has none.
  */
 export const NewIntake = Schema.Struct({
   id: Schema.String,
   sourceType: Schema.String,
-  subject: Schema.optional(Schema.NullOr(Schema.String)),
-  snippet: Schema.optional(Schema.NullOr(Schema.String)),
+  title: Schema.String,
+  summary: Schema.String,
 });
 export type NewIntake = typeof NewIntake.Type;
-
-const NewIntakeList = Schema.Struct({ intakes: Schema.Array(NewIntake) });
-const Acknowledged = Schema.Struct({});
 
 /** One batch per pull (ADR 0006). */
 export const pullLimit = 100;
@@ -125,24 +123,10 @@ export const IntakeClientLive = Layer.effect(
       Effect.gen(function* () {
         const listed = yield* mcp.callTool({
           tool: yield* tool(mcp, "list_new_intakes"),
-          schema: NewIntakeList,
+          schema: IntakeList,
           arguments: { limit: pullLimit },
         });
-        const complete: Array<NewIntake> = [];
-        for (const intake of listed.intakes) {
-          if (intake.subject !== undefined || intake.snippet !== undefined) {
-            complete.push(intake);
-            continue;
-          }
-          complete.push(
-            yield* mcp.callTool({
-              tool: yield* tool(mcp, "get_intake"),
-              schema: NewIntake,
-              arguments: { id: intake.id },
-            }),
-          );
-        }
-        return complete;
+        return listed.intakes;
       }),
     );
 
@@ -151,7 +135,7 @@ export const IntakeClientLive = Layer.effect(
         Effect.gen(function* () {
           yield* mcp.callTool({
             tool: yield* tool(mcp, "ack_intakes"),
-            schema: Acknowledged,
+            schema: AckIntakesResult,
             arguments: { ids: [...ids] },
           });
         }),

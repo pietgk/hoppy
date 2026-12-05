@@ -11,8 +11,8 @@ import { CorePull } from "./runtime.ts";
 const applicationReceived: NewIntake = {
   id: "gmail_examplemessage1",
   sourceType: "gmail",
-  subject: "Application received — Example Co",
-  snippet: "Thanks for applying to Example Co",
+  title: "Application received — Example Co",
+  summary: "Thanks for applying to Example Co",
 };
 
 type Reply = Deferred.Deferred<ReadonlyArray<NewIntake>, IntakeClientError>;
@@ -179,7 +179,7 @@ it.effect("a missing subject gets a neutral title", () =>
       const store = yield* BoardStore;
       yield* pull.request();
       yield* Deferred.succeed(yield* Queue.take(intake.calls), [
-        { id: "gmail_nosubject", sourceType: "gmail", subject: "  ", snippet: "Hello" },
+        { id: "gmail_nosubject", sourceType: "gmail", title: "  ", summary: "Hello" },
       ]);
       yield* Queue.take(intake.acks);
       assert.deepStrictEqual(

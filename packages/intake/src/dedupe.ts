@@ -9,12 +9,12 @@ export interface RawIntake {
 }
 
 /** One unique intake after dedupe. The first raw item for a key wins. */
-export const CanonicalIntake = Schema.Struct({
+export const DedupeIntake = Schema.Struct({
   dedupeKey: Schema.String,
   sourceType: IntakeSourceTypeSchema,
   externalId: Schema.String,
 });
-export type CanonicalIntake = typeof CanonicalIntake.Type;
+export type DedupeIntake = typeof DedupeIntake.Type;
 
 export interface IntakeLink {
   readonly sourceType: IntakeSourceType;
@@ -23,7 +23,7 @@ export interface IntakeLink {
 }
 
 export interface DedupeResult {
-  readonly canonical: ReadonlyArray<CanonicalIntake>;
+  readonly canonical: ReadonlyArray<DedupeIntake>;
   readonly links: ReadonlyArray<IntakeLink>;
 }
 
@@ -38,8 +38,8 @@ export const dedupeKeyFor = (sourceType: IntakeSourceType, externalId: string): 
  * Later items with the same key only add a link.
  */
 export const dedupeIntakes = (items: ReadonlyArray<RawIntake>): DedupeResult => {
-  const canonical: Array<CanonicalIntake> = [];
-  const seen = new Map<string, CanonicalIntake>();
+  const canonical: Array<DedupeIntake> = [];
+  const seen = new Map<string, DedupeIntake>();
   const links: Array<IntakeLink> = [];
   for (const item of items) {
     const dedupeKey = dedupeKeyFor(item.sourceType, item.externalId);
