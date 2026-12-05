@@ -16,6 +16,7 @@ import {
 } from "../packages/core/src/intake-client.ts";
 
 const fakeIntake = fileURLToPath(new URL("./fake-intake-server.ts", import.meta.url));
+const rpcErrorIntake = fileURLToPath(new URL("./rpc-error-intake-server.ts", import.meta.url));
 
 /**
  * Issue 6 review: pull and write-back share one `IntakeClient`. The layer stays open across
@@ -23,6 +24,7 @@ const fakeIntake = fileURLToPath(new URL("./fake-intake-server.ts", import.meta.
  */
 const withClient = <A, E>(
   use: (client: IntakeClient["Service"], spawns: () => number) => Effect.Effect<A, E>,
+  entry: string = fakeIntake,
 ) =>
   Effect.gen(function* () {
     const spawnLog = join(tmpdir(), `hoppy-intake-spawns-${randomUUID()}.log`);
@@ -35,7 +37,7 @@ const withClient = <A, E>(
       }),
     );
     const config = ConfigProvider.layer(
-      ConfigProvider.fromEnvRecord({ HOPPY_INTAKE_ENTRY: fakeIntake }),
+      ConfigProvider.fromEnvRecord({ HOPPY_INTAKE_ENTRY: entry }),
     );
     const layer = IntakeClientLive.pipe(Layer.provide(NodeServices.layer), Layer.provide(config));
     const spawns = () => {
@@ -97,19 +99,21 @@ it.live("a missing tool leaves the connection to the other worker's call open", 
 );
 
 it.live(
-  "arguments the server rejects for one call leave the connection to the other worker's call open",
+  "a JSON-RPC error answering one call leaves the connection to the other worker's call open",
   () =>
-    withClient((client, spawns) =>
-      Effect.gen(function* () {
-        const [failed, listed] = yield* Effect.all(
-          [Effect.result(client.ack([5 as never])), client.listNew()],
-          { concurrency: "unbounded" },
-        );
-        assert.equal(failed._tag, "Failure");
-        assert.equal(listed.length, 1);
-        assert.equal((yield* client.listNew()).length, 1);
-        assert.equal(spawns(), 1);
-      }),
+    withClient(
+      (client, spawns) =>
+        Effect.gen(function* () {
+          const [failed, listed] = yield* Effect.all(
+            [Effect.result(client.requestMarkHandled("gmail_examplemessage1")), client.listNew()],
+            { concurrency: "unbounded" },
+          );
+          assert.equal(failed._tag, "Failure");
+          assert.equal(listed.length, 1);
+          assert.equal((yield* client.listNew()).length, 1);
+          assert.equal(spawns(), 1);
+        }),
+      rpcErrorIntake,
     ),
 );
 
