@@ -7,6 +7,7 @@ import {
   type WritebackState,
 } from "@hoppy/shared";
 import {
+  Cause,
   Config,
   Context,
   Duration,
@@ -90,14 +91,27 @@ interface Connection {
   readonly mcp: McpClient.McpClient;
 }
 
-/** A tool that answered with an error leaves a healthy transport: only the call failed. */
-const toolRejected = (error: unknown): boolean =>
-  McpClientError.isMcpClientError(error) && error.reason._tag === "ToolError";
+/** The transport states in which a call still running on the child can no longer be trusted. */
+const brokenTransport = new Set([
+  "TransportError",
+  "ClosedError",
+  "TimeoutError",
+  "ProtocolError",
+  "HttpError",
+]);
+
+/**
+ * Only a failed or silent transport closes the connection. A tool's own error, a missing tool or
+ * a reply that fails its schema leave a healthy child, so they must not abort the other worker.
+ */
+const transportFailed = (error: unknown): boolean =>
+  Cause.isTimeoutError(error) ||
+  (McpClientError.isMcpClientError(error) && brokenTransport.has(error.reason._tag));
 
 /**
  * Starts Hoppy intake as a child process on the first call, and again after a failure.
  * A transport failure or timeout closes the transport so a call still running on the child
- * cannot answer a later pull; a tool's own error does not, so it cannot abort the other
+ * cannot answer a later pull; a call-local error does not, so it cannot abort the other
  * worker's call. Starting and closing share one lock, so a replacement never starts before
  * the child it replaces has finished closing.
  */
@@ -150,7 +164,7 @@ export const IntakeClientLive = Layer.effect(
         const opened = yield* connect;
         return yield* use(opened.mcp).pipe(
           Effect.timeout(callTimeout),
-          Effect.tapError((error) => (toolRejected(error) ? Effect.void : disconnect(opened))),
+          Effect.tapError((error) => (transportFailed(error) ? disconnect(opened) : Effect.void)),
         );
       }).pipe(Effect.mapError((error) => new IntakeClientError({ message: describe(error) })));
 

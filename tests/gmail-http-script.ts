@@ -5,6 +5,7 @@ import { type HttpBody, HttpClient, HttpClientResponse } from "effect/http";
 export type GmailScript =
   | "live"
   | "single"
+  | "replay"
   | "later"
   | "invalid"
   | "missing-label"
@@ -83,6 +84,8 @@ export interface ScriptedMailbox {
   readonly modifyAttempts: Array<ModifyOutcome>;
   /** When true, a label request never answers, as a stalled connection would. */
   modifyHangs: boolean;
+  /** Called for every history request, so a parent can count fetches that report the message again. */
+  readonly onHistory?: () => void;
   /** Called for every write request, so a child process can report to its parent. */
   readonly onWrite?: (entry: {
     readonly path: string;
@@ -212,7 +215,7 @@ export const scriptedGmail = (
         );
       }
       if (url.pathname.endsWith("/messages")) {
-        if (script === "single") {
+        if (script === "single" || script === "replay") {
           return Effect.succeed(
             jsonResponse(request, 200, {
               messages: [{ id: "examplemessage1", threadId: "threadexample1" }],
@@ -240,8 +243,30 @@ export const scriptedGmail = (
           }),
         );
       }
+      if (url.pathname.endsWith("/history")) mailbox.onHistory?.();
       if (url.pathname.endsWith("/history") && script === "single") {
         return Effect.succeed(jsonResponse(request, 200, { historyId: "200", history: [] }));
+      }
+      // Every fetch after the first reports the same message as added again, as Gmail can.
+      if (url.pathname.endsWith("/history") && script === "replay") {
+        return Effect.succeed(
+          jsonResponse(request, 200, {
+            historyId: "200",
+            history: [
+              {
+                messagesAdded: [
+                  {
+                    message: {
+                      id: "examplemessage1",
+                      threadId: "threadexample1",
+                      labelIds: ["Label_1"],
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        );
       }
       if (url.pathname.endsWith("/history")) {
         return Effect.succeed(

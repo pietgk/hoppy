@@ -73,3 +73,19 @@ it.live("a tool's own rejection leaves the connection to the other worker's call
     }),
   ),
 );
+
+it.live("a missing tool leaves the connection to the other worker's call open", () =>
+  withClient((client, spawns) =>
+    Effect.gen(function* () {
+      // The stand-in registers no process_writebacks tool.
+      const [missing, listed] = yield* Effect.all(
+        [Effect.result(client.processWritebacks(["wb_example"])), client.listNew()],
+        { concurrency: "unbounded" },
+      );
+      assert.equal(missing._tag, "Failure");
+      assert.equal(listed.length, 1);
+      assert.equal((yield* client.listNew()).length, 1);
+      assert.equal(spawns(), 1);
+    }),
+  ),
+);

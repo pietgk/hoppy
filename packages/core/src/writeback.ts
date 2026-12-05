@@ -31,6 +31,58 @@ const OpenRow = Schema.Struct({
   cardId: Schema.NullOr(Schema.String),
 });
 
+/*
+ * The three lookups below ask, per event, whether another event names it. They use the
+ * generated columns `0003_writeback_keys` indexes, so each answers by key instead of scanning
+ * the whole append-only log on every pass.
+ */
+
+/** Each move to Handled whose request is not yet logged. */
+export const dueQuery = `
+  SELECT
+    due.id AS dueEventId,
+    due.intake_item_id AS itemId,
+    due.card_id AS cardId,
+    intake_item.intake_ref AS intakeRef
+  FROM intake_event AS due
+  JOIN intake_item ON intake_item.id = due.intake_item_id
+  WHERE due.type = 'writeback_due'
+    AND NOT EXISTS (
+      SELECT 1 FROM intake_event AS requested
+      WHERE requested.type = 'writeback_requested'
+        AND requested.due_event_id = due.id
+    )
+  ORDER BY due.rowid
+`;
+
+/** A request is open until a `writeback_labeled` event, or a final `writeback_failed`, names it. */
+export const openQuery = `
+  SELECT
+    requested.writeback_id AS writebackId,
+    requested.intake_item_id AS itemId,
+    requested.card_id AS cardId
+  FROM intake_event AS requested
+  WHERE requested.type = 'writeback_requested'
+    AND NOT EXISTS (
+      SELECT 1 FROM intake_event AS ended
+      WHERE ended.writeback_id = requested.writeback_id
+        AND (
+          ended.type = 'writeback_labeled'
+          OR (ended.type = 'writeback_failed' AND json_extract(ended.payload, '$.final') = 1)
+        )
+    )
+  GROUP BY requested.writeback_id
+  ORDER BY MIN(requested.rowid)
+`;
+
+/** Parameters: write-back id, attempt number. */
+export const loggedAttemptQuery = `
+  SELECT 1 AS found FROM intake_event
+  WHERE writeback_id = ?
+    AND type IN ('writeback_failed', 'writeback_labeled')
+    AND json_extract(payload, '$.attempts') = ?
+`;
+
 export class WritebackRunner extends Context.Service<
   WritebackRunner,
   {
@@ -65,54 +117,17 @@ export const WritebackRunnerLive = Layer.effect(
     const due = SqlSchema.findAll({
       Request: Empty,
       Result: DueRow,
-      execute: () => sql`
-        SELECT
-          due.id AS dueEventId,
-          due.intake_item_id AS itemId,
-          due.card_id AS cardId,
-          intake_item.intake_ref AS intakeRef
-        FROM intake_event AS due
-        JOIN intake_item ON intake_item.id = due.intake_item_id
-        WHERE due.type = 'writeback_due'
-          AND NOT EXISTS (
-            SELECT 1 FROM intake_event AS requested
-            WHERE requested.type = 'writeback_requested'
-              AND json_extract(requested.payload, '$.dueEventId') = due.id
-          )
-        ORDER BY due.rowid
-      `,
+      execute: () => sql.unsafe(dueQuery),
     });
-    /** A request is open until a `writeback_labeled` event, or a final `writeback_failed`, names it. */
     const open = SqlSchema.findAll({
       Request: Empty,
       Result: OpenRow,
-      execute: () => sql`
-        SELECT
-          json_extract(requested.payload, '$.writebackId') AS writebackId,
-          requested.intake_item_id AS itemId,
-          requested.card_id AS cardId
-        FROM intake_event AS requested
-        WHERE requested.type = 'writeback_requested'
-          AND NOT EXISTS (
-            SELECT 1 FROM intake_event AS ended
-            WHERE json_extract(ended.payload, '$.writebackId')
-                = json_extract(requested.payload, '$.writebackId')
-              AND (
-                ended.type = 'writeback_labeled'
-                OR (ended.type = 'writeback_failed' AND json_extract(ended.payload, '$.final') = 1)
-              )
-          )
-        GROUP BY json_extract(requested.payload, '$.writebackId')
-        ORDER BY MIN(requested.rowid)
-      `,
+      execute: () => sql.unsafe(openQuery),
     });
     const loggedAttempt = (writebackId: string, attempt: number) =>
-      sql`
-        SELECT 1 AS found FROM intake_event
-        WHERE type IN ('writeback_failed', 'writeback_labeled')
-          AND json_extract(payload, '$.writebackId') = ${writebackId}
-          AND json_extract(payload, '$.attempts') = ${attempt}
-      `.pipe(Effect.map((rows) => rows.length > 0));
+      sql
+        .unsafe(loggedAttemptQuery, [writebackId, attempt])
+        .pipe(Effect.map((rows) => rows.length > 0));
 
     const append = (
       itemId: string,

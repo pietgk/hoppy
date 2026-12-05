@@ -15,8 +15,12 @@ const env = {
 };
 /** The parent reads these lines to see what Hoppy intake asked the scripted mailbox to change. */
 const writeLog = process.env.SCRIPTED_GMAIL_WRITE_LOG;
+const readLog = process.env.SCRIPTED_GMAIL_READ_LOG;
 const mailbox = {
   ...newMailbox(),
+  onHistory: () => {
+    if (readLog !== undefined) appendFileSync(readLog, "history\n");
+  },
   onWrite: (entry: {
     path: string;
     body: unknown;
@@ -27,7 +31,7 @@ const mailbox = {
   },
 };
 const intake = IntakeTest.pipe(
-  Layer.provide(scriptedGmail([], [], "single", mailbox)),
+  Layer.provide(scriptedGmail([], [], "replay", mailbox)),
   Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))),
 );
 withStderrLogs(

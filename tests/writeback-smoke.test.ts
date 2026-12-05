@@ -72,11 +72,13 @@ it.live(
       const coreDb = `${base}-core.db`;
       const intakeDb = `${base}-intake.db`;
       const writeLog = `${base}-gmail-writes.log`;
+      const readLog = `${base}-gmail-reads.log`;
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           for (const db of [coreDb, intakeDb])
             for (const suffix of ["", "-wal", "-shm"]) rmSync(`${db}${suffix}`, { force: true });
           rmSync(writeLog, { force: true });
+          rmSync(readLog, { force: true });
         }),
       );
       const env = {
@@ -84,7 +86,32 @@ it.live(
         HOPPY_INTAKE_DB_PATH: intakeDb,
         HOPPY_INTAKE_ENTRY: scriptedIntake,
         SCRIPTED_GMAIL_WRITE_LOG: writeLog,
+        SCRIPTED_GMAIL_READ_LOG: readLog,
       };
+      /** Fetches after the first; each one has Gmail report the same message as added again. */
+      const deliveries = () => {
+        try {
+          return readFileSync(readLog, "utf8").split("\n").filter(Boolean).length;
+        } catch {
+          return 0;
+        }
+      };
+      /**
+       * Waits until `count` more pulls have started after the call. Core runs one pull at a time,
+       * so the last of them started only after the pull before it had ended, accept and ack included.
+       */
+      const afterPulls = (count: number) =>
+        Effect.gen(function* () {
+          const target = deliveries() + count;
+          yield* poll(
+            call("list_board", Board, {}).pipe(
+              Effect.filterOrFail(
+                () => deliveries() >= target,
+                () => "pull not finished yet",
+              ),
+            ),
+          );
+        });
       const gmailWrites = () => {
         try {
           return readFileSync(writeLog, "utf8")
@@ -118,9 +145,16 @@ it.live(
         assert.equal(card.columnId, "col_new");
         assert.deepStrictEqual(gmailWrites(), []);
 
-        // Each list_board starts another pull, and each pull fetches the same Gmail message
-        // again; Hoppy intake dedupes it, so the board keeps one card.
-        for (let again = 0; again < 3; again += 1) yield* call("list_board", Board, {});
+        // The scripted Gmail reports the same message as added on every later fetch. Wait for
+        // two replays to be fetched, and for the pull after them to end, before looking.
+        yield* afterPulls(3);
+        assert.ok(deliveries() >= 3, "the message was reported again by later fetches");
+        const replayed = yield* call("list_board", Board, {});
+        assert.deepStrictEqual(
+          replayed.cards.map((candidate) => candidate.id),
+          [card.id],
+        );
+        assert.deepStrictEqual(gmailWrites(), []);
 
         const reopened = yield* call("move_card", CardDetail, {
           cardId: card.id,
@@ -128,7 +162,14 @@ it.live(
           actor: "the user",
         });
         assert.equal(reopened.intakeItem?.intakeStatus, "needs-you");
+        // A pull and a write-back pass that both started after the move have ended.
+        yield* afterPulls(3);
         assert.deepStrictEqual(gmailWrites(), []);
+        const waiting = yield* call("get_card", CardDetail, { cardId: card.id });
+        assert.deepStrictEqual(
+          waiting.events.map((event) => event.type),
+          ["fetched", "deduped", "received", "column_changed"],
+        );
 
         yield* call("move_card", CardDetail, {
           cardId: card.id,

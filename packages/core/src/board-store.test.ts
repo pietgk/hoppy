@@ -160,6 +160,10 @@ for (const [from, to, allowed] of matrix) {
           to === HANDLED ? ["column_changed", "writeback_due"] : ["column_changed"],
         );
         const event = added[0];
+        if (to === HANDLED) {
+          // What is owed is this move, so the intent names the move event itself.
+          assert.deepStrictEqual(JSON.parse(added[1]?.payload ?? ""), { moveEventId: event?.id });
+        }
         assert.equal(event?.actor, "the user");
         assert.deepStrictEqual(JSON.parse(event?.payload ?? ""), {
           intakeItemId: before.card.intakeItemId,

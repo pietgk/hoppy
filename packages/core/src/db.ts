@@ -86,12 +86,33 @@ const migration0002IntakeRef = Effect.gen(function* () {
 }).pipe(Effect.asVoid);
 
 /**
+ * Keyed lookups for the write-back runner. Each pass asks, per event, whether a request or an
+ * attempt names it; without a key every pass rescans the whole append-only log. SQLite does not
+ * use an index on a json_extract expression when the other side is a correlated column, so the
+ * two payload keys are virtual generated columns, which it does index.
+ */
+const migration0003WritebackKeys = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    ALTER TABLE intake_event
+    ADD COLUMN due_event_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.dueEventId')) VIRTUAL
+  `;
+  yield* sql`
+    ALTER TABLE intake_event
+    ADD COLUMN writeback_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.writebackId')) VIRTUAL
+  `;
+  yield* sql`CREATE INDEX intake_event_due_request ON intake_event (type, due_event_id)`;
+  yield* sql`CREATE INDEX intake_event_writeback ON intake_event (writeback_id, type)`;
+}).pipe(Effect.asVoid);
+
+/**
  * Ordered migrations for core.db. Keys are `<id>_<name>`.
  * `0001_initial` is frozen: the first schema and the v1 board column seed.
  */
 export const coreMigrations: Record<string, Effect.Effect<void, SqlError, SqlClient.SqlClient>> = {
   "0001_initial": migration0001Initial,
   "0002_intake_ref_unique": migration0002IntakeRef,
+  "0003_writeback_keys": migration0003WritebackKeys,
 };
 
 /** Path to core.db. Missing values use an in-memory database. */

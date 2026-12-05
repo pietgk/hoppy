@@ -10,7 +10,7 @@ Hoppy's board lives inside Infinitary, not on a browser page. Hoppy core is adde
 
 Hoppy core stays the only link to the board. The panel and cards call its MCP tools (`list_board`, `get_card`, `move_card`) through the integration. They do not import `@hoppy/core` or `@hoppy/intake`, and they do not open SQLite ([AGENTS.md](../../AGENTS.md)).
 
-Infinitary runs a tool marked read-only without asking and asks first for every other tool. Hoppy core therefore marks `list_board` and `get_card` read-only and `move_card` as a change (not read-only, not destructive, because a move can be moved back and is logged). The mark is the `Tool.Readonly` annotation, sent as `readOnlyHint`.
+Infinitary runs a tool marked read-only without asking and asks first for every other tool. Hoppy core therefore marks `list_board` and `get_card` read-only and `move_card` as a change (not read-only, not destructive: a move changes only the board, is logged and can be moved back). A move to Handled also starts a Gmail label write-back, which moving the card back does not undo ([ADR 0010](0010-gmail-label-write-back.md)). The mark is the `Tool.Readonly` annotation, sent as `readOnlyHint`.
 
 The Effect UI board in `@hoppy/ui` stays as a development surface and mockup. It gets no further v1 work.
 

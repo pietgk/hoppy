@@ -4,9 +4,10 @@ import { type WritebackState, writebackBatchSize } from "@hoppy/shared";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { BoardStore } from "./board-store.ts";
+import { CoreDbLive } from "./db.ts";
 import { IntakeClient, IntakeClientError } from "./intake-client.ts";
 import { CoreWriteback } from "./runtime.ts";
-import { WritebackRunner } from "./writeback.ts";
+import { dueQuery, loggedAttemptQuery, openQuery, WritebackRunner } from "./writeback.ts";
 
 /**
  * Issue 6: moving a card to Handled queues a write-back, and every step of it is in the log.
@@ -330,3 +331,42 @@ it.effect("a large backlog is processed in calls of at most one batch", () => {
     }),
   );
 });
+
+/**
+ * Issue 6 review: each pass looks up, per event, whether a request or attempt names it. These
+ * lookups must go through the 0003 indexes, so a growing log does not make every pass scan it.
+ */
+it.effect("the runner's lookups use the write-back indexes, not a scan of the log", () =>
+  Effect.gen(function* () {
+    const plan = (query: string, params: ReadonlyArray<unknown> = []) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
+        return rows.map((row) => row.detail);
+      });
+    const lookups = [
+      [
+        "due",
+        yield* plan(dueQuery),
+        "SEARCH requested USING INDEX intake_event_due_request (type=? AND due_event_id=?)",
+      ],
+      [
+        "open",
+        yield* plan(openQuery),
+        "SEARCH ended USING INDEX intake_event_writeback (writeback_id=?)",
+      ],
+      [
+        "attempt",
+        yield* plan(loggedAttemptQuery, ["wb_example", 1]),
+        "SEARCH intake_event USING INDEX intake_event_writeback (writeback_id=? AND type=?)",
+      ],
+    ] as const;
+    for (const [name, lines, expected] of lookups) {
+      assert.ok(lines.includes(expected), `${name} lookup plan: ${lines.join(" | ")}`);
+    }
+  }).pipe(
+    Effect.provide(
+      CoreDbLive.pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({})))),
+    ),
+  ),
+);
