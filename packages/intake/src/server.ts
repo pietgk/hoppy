@@ -43,7 +43,7 @@ const RequestWriteback = Tool.make("request_writeback", {
 });
 const ProcessWritebacks = Tool.make("process_writebacks", {
   description:
-    "Apply the pending write-backs among the given ids at their sources, then report each id's status.",
+    "Apply the pending write-backs among the given ids at their sources, at most 3 per call (the first pending ids in order), then report each id's status and recorded attempt outcomes.",
   parameters: ProcessWritebacksRequest,
   success: ProcessWritebacksResult,
   failure: IntakeReadError,

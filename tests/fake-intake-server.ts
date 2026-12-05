@@ -6,7 +6,14 @@
  */
 import { appendFileSync } from "node:fs";
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { AckIntakesResult, CanonicalIntake, IntakeList } from "@hoppy/shared";
+import {
+  AckIntakesResult,
+  CanonicalIntake,
+  IntakeList,
+  RequestWritebackRequest,
+  RequestWritebackResult,
+  UnknownWritebackTarget,
+} from "@hoppy/shared";
 import { Effect, Layer, Schema } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 
@@ -40,13 +47,22 @@ const AckIntakes = Tool.make("ack_intakes", {
   success: AckIntakesResult,
 });
 
-const tools = Toolkit.make(ListNewIntakes, GetIntake, AckIntakes);
+/** Always rejects, so a test can see a tool's own error leave the connection open. */
+const RequestWriteback = Tool.make("request_writeback", {
+  parameters: RequestWritebackRequest,
+  success: RequestWritebackResult,
+  failure: UnknownWritebackTarget,
+});
+
+const tools = Toolkit.make(ListNewIntakes, GetIntake, AckIntakes, RequestWriteback);
 
 const handlers = tools.toLayer({
   list_new_intakes: () =>
     Effect.succeed({ intakes: intakes.filter((intake) => !acknowledged.has(intake.id)) }),
   get_intake: ({ id }) =>
     Effect.succeed(intakes.find((intake) => intake.id === id) ?? { ...example, id }),
+  request_writeback: ({ sourceId, externalId }) =>
+    Effect.fail(new UnknownWritebackTarget({ sourceId, externalId })),
   ack_intakes: ({ ids }) =>
     Effect.sync(() => {
       for (const id of ids) acknowledged.add(id);

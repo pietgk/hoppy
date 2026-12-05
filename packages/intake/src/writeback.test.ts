@@ -150,12 +150,21 @@ it.effect("a write-back that keeps failing becomes failed and Gmail is not calle
   }).pipe(Effect.provide(layer(mailbox)));
 });
 
-it.effect("ids that are not in the queue are left out of the answer", () =>
-  Effect.gen(function* () {
-    const answer = yield* (yield* IntakeHandler).processWritebacks(["wb_missing"]);
+it.effect("ids that are not in the queue are left out and other pending requests wait", () => {
+  const mailbox = newMailbox();
+  return Effect.gen(function* () {
+    const handler = yield* IntakeHandler;
+    const { id } = yield* requested;
+    const answer = yield* handler.processWritebacks(["wb_missing"]);
     assert.deepStrictEqual(answer.writebacks, []);
-  }).pipe(Effect.provide(layer(newMailbox()))),
-);
+    assert.deepStrictEqual(mailbox.modifyAttempts, []);
+    assert.deepStrictEqual(
+      (yield* queueRows).map(({ status, attempts }) => [status, attempts]),
+      [["pending", 0]],
+    );
+    assert.equal((yield* handler.processWritebacks([id])).writebacks[0]?.status, "done");
+  }).pipe(Effect.provide(layer(mailbox)));
+});
 
 it.effect("an attempt whose reply is lost is still reported with every later attempt", () => {
   const mailbox = newMailbox(2);
@@ -216,5 +225,9 @@ it.effect("a Gmail call that never answers fails the attempt after the timeout",
       [state?.status, state?.attempts, state?.lastError],
       ["pending", 1, "Write-back attempt timed out"],
     );
+    const stamped = "1970-01-01T00:00:08.000Z";
+    assert.equal((yield* queueRows)[0]?.updatedAt, stamped);
+    assert.equal(state?.outcomes[0]?.at, stamped);
+    assert.deepStrictEqual(mailbox.modifyAttempts, ["hung"]);
   }).pipe(Effect.provide(layer(mailbox)));
 });

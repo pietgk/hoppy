@@ -4,7 +4,7 @@ import { type WritebackState, writebackBatchSize } from "@hoppy/shared";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { BoardStore } from "./board-store.ts";
-import { IntakeClient, IntakeClientError, type RequestedWriteback } from "./intake-client.ts";
+import { IntakeClient, IntakeClientError } from "./intake-client.ts";
 import { CoreWriteback } from "./runtime.ts";
 import { WritebackRunner } from "./writeback.ts";
 
@@ -18,6 +18,8 @@ const makeIntake = () => {
   const processed: Array<ReadonlyArray<string>> = [];
   const script = {
     requestFailures: 0,
+    /** Number of processor calls that fail before answering, as a lost reply does. */
+    processFailures: 0,
     respond: (_ids: ReadonlyArray<string>): ReadonlyArray<WritebackState> => [],
   };
   const client = IntakeClient.of({
@@ -30,11 +32,15 @@ const makeIntake = () => {
           script.requestFailures -= 1;
           return yield* new IntakeClientError({ message: "Hoppy intake did not answer" });
         }
-        return { id: `wb_${intakeRef}`, status: "pending" } satisfies RequestedWriteback;
+        return `wb_${intakeRef}`;
       }),
     processWritebacks: (ids) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         processed.push(ids);
+        if (script.processFailures > 0) {
+          script.processFailures -= 1;
+          return yield* new IntakeClientError({ message: "Hoppy intake did not answer" });
+        }
         return script.respond(ids);
       }),
   });
@@ -214,71 +220,61 @@ it.effect("an intake that is down leaves the request for the next run, once", ()
   );
 });
 
-it.effect("a lost reply loses no attempt: every outcome intake reports is logged once", () => {
-  const intake = makeIntake();
-  return withRunner(
-    intake,
-    Effect.gen(function* () {
-      const runner = yield* WritebackRunner;
-      const cardId = yield* accept(example);
-      yield* moveTo(cardId, "col_handled");
-      const id = writebackOf(example.id);
-      const first = failure(1, "Gmail credentials were rejected");
-      const second = failure(2, "Gmail request failed (500)");
-      const replies: Array<ReadonlyArray<WritebackState>> = [
-        // The pass that made attempt 1 lost its reply; the next run reports both attempts.
-        [
-          {
-            id,
-            status: "pending",
-            attempts: 2,
-            lastError: second.error,
-            outcomes: [first, second],
-          },
-        ],
-        [
-          {
-            id,
-            status: "pending",
-            attempts: 2,
-            lastError: second.error,
-            outcomes: [first, second],
-          },
-        ],
-        [
-          {
-            id,
-            status: "done",
-            attempts: 3,
-            lastError: null,
-            outcomes: [first, second, success(3)],
-          },
-        ],
-      ];
-      intake.script.respond = () => replies.shift() ?? [];
-      yield* runner.runNow();
-      yield* runner.runNow();
-      yield* runner.runNow();
-      const detail = yield* (yield* BoardStore).getCard(cardId);
-      const attempts = detail.events
-        .filter((event) => ["writeback_failed", "writeback_labeled"].includes(event.type))
-        .map((event) => ({ type: event.type, ...JSON.parse(event.payload) }));
-      assert.deepStrictEqual(
-        attempts.map((entry) => [
-          entry.type,
-          entry.attempts,
-          entry.error ?? null,
-          entry.final ?? null,
-        ]),
-        [
-          ["writeback_failed", 1, "Gmail credentials were rejected", false],
-          ["writeback_failed", 2, "Gmail request failed (500)", false],
-          ["writeback_labeled", 3, null, null],
-        ],
-      );
-    }),
-  );
-});
+it.effect(
+  "a lost reply loses no attempt: later runs log every outcome and keep earlier rows",
+  () => {
+    const intake = makeIntake();
+    return withRunner(
+      intake,
+      Effect.gen(function* () {
+        const runner = yield* WritebackRunner;
+        const cardId = yield* accept(example);
+        yield* moveTo(cardId, "col_handled");
+        const id = writebackOf(example.id);
+        const first = failure(1, "Gmail credentials were rejected");
+        const second = failure(2, "Gmail request failed (500)");
+        const pending = (outcomes: WritebackState["outcomes"]): WritebackState => ({
+          id,
+          status: "pending",
+          attempts: outcomes.length,
+          lastError: outcomes.at(-1)?.error ?? null,
+          outcomes,
+        });
+        const replies: Array<ReadonlyArray<WritebackState>> = [
+          [pending([first, second])],
+          [pending([first, second])],
+          [{ ...pending([first, second, success(3)]), status: "done", lastError: null }],
+        ];
+        intake.script.respond = () => replies.shift() ?? [];
+        // Attempt 1 happened at intake, but its reply never reached core.
+        intake.script.processFailures = 1;
+        yield* runner.runNow();
+        const lost = yield* (yield* BoardStore).getCard(cardId);
+        assert.equal(
+          lost.events.some((event) => event.type === "writeback_failed"),
+          false,
+        );
+        yield* runner.runNow();
+        yield* runner.runNow();
+        const afterReplay = (yield* (yield* BoardStore).getCard(cardId)).events;
+        yield* runner.runNow();
+        const detail = yield* (yield* BoardStore).getCard(cardId);
+        assert.deepStrictEqual(detail.events.slice(0, afterReplay.length), afterReplay);
+        assert.deepStrictEqual(
+          detail.events
+            .filter((event) => ["writeback_failed", "writeback_labeled"].includes(event.type))
+            .map((event) => ({ type: event.type, ...JSON.parse(event.payload) }))
+            .map((entry) => [entry.type, entry.attempts, entry.error ?? null, entry.final ?? null]),
+          [
+            ["writeback_failed", 1, "Gmail credentials were rejected", false],
+            ["writeback_failed", 2, "Gmail request failed (500)", false],
+            ["writeback_labeled", 3, null, null],
+          ],
+        );
+      }),
+    );
+  },
+);
 
 it.effect("a failure that intake gives up on is final and is not processed again", () => {
   const intake = makeIntake();

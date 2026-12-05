@@ -2,13 +2,13 @@
 
 Status: accepted
 
-Amends [ADR 0006](0006-intake-to-core-handoff.md): accepting an intake now logs `fetched` and `deduped` before `received`.
+Amends [ADR 0006](0006-intake-to-core-handoff.md): accepting an intake now logs `fetched` and `deduped` before `received`. Also amends [ADR 0002](0002-one-sqlite-database-per-server.md) (queue schema), [ADR 0003](0003-v1-milestone.md) and [ADR 0004](0004-stack-choices.md) (tool lists).
 
 ## Decision
 
 Moving a board card to Handled labels its Gmail message `Hoppy/Handled` (`GMAIL_LABEL_HANDLED`). The board column and intake status stay the source of truth ([ADR 0001](0001-routing-log-in-hoppy-core.md)); the label is a view generated from them.
 
-Hoppy core owns the routing log, so every step is an `intake_event` in `core.db`. Hoppy intake has no event log. When core accepts an intake it logs `fetched` and `deduped` (actor `hoppy-intake`, with the source type, first-seen time and dedupe key from `get_intake`) and then `received` ([ADR 0006](0006-intake-to-core-handoff.md)). A move to Handled writes `column_changed` and, in the same transaction, `writeback_due`. What is owed is that move, not wherever the card is later, so a card reopened before its request is made is still labeled, and a card handled before this decision has no `writeback_due` and is left alone.
+Hoppy core owns the routing log, so every step is an `intake_event` in `core.db`. Hoppy intake has no event log. When core accepts an intake it logs `fetched` and `deduped` (actor `hoppy-intake`, with the source type, first-seen time and dedupe key from `list_new_intakes`) and then `received` ([ADR 0006](0006-intake-to-core-handoff.md)). A move to Handled writes `column_changed` and, in the same transaction, `writeback_due`. What is owed is that move, not wherever the card is later, so a card reopened before its request is made is still labeled, and a card handled before this decision has no `writeback_due` and is left alone.
 
 After `move_card`, and on a 60-second timer, core runs one pass that:
 

@@ -68,6 +68,8 @@ const messageResponse = (id: string) => {
  * asked to label, and how many label requests to refuse first. A refusal is a 403 that is not
  * a quota, which Hoppy treats as rejected credentials and does not retry within the call.
  */
+export type ModifyOutcome = "applied" | "refused" | "hung";
+
 export interface ScriptedMailbox {
   readonly createdLabels: Array<string>;
   readonly labeled: Array<{
@@ -77,6 +79,8 @@ export interface ScriptedMailbox {
     readonly authorization: string | undefined;
   }>;
   modifyRefusals: number;
+  /** Every label request in order, so a refused or hanging attempt counts, not only a success. */
+  readonly modifyAttempts: Array<ModifyOutcome>;
   /** When true, a label request never answers, as a stalled connection would. */
   modifyHangs: boolean;
   /** Called for every write request, so a child process can report to its parent. */
@@ -84,6 +88,7 @@ export interface ScriptedMailbox {
     readonly path: string;
     readonly body: unknown;
     readonly authorization: string | undefined;
+    readonly outcome: ModifyOutcome;
   }) => void;
 }
 
@@ -91,6 +96,7 @@ export const newMailbox = (modifyRefusals = 0): ScriptedMailbox => ({
   createdLabels: [],
   labeled: [],
   modifyRefusals,
+  modifyAttempts: [],
   modifyHangs: false,
 });
 
@@ -127,17 +133,24 @@ export const scriptedGmail = (
           path: url.pathname,
           body,
           authorization: request.headers.authorization,
+          outcome: "applied",
         });
         const name = (body as { name: string }).name;
         mailbox.createdLabels.push(name);
         return Effect.succeed(jsonResponse(request, 200, { id: handledLabelId, name }));
       }
-      if (request.method === "POST" && url.pathname.endsWith("/modify") && mailbox.modifyHangs) {
-        return Effect.never;
-      }
       if (request.method === "POST" && url.pathname.endsWith("/modify")) {
         const body = JSON.parse(requestText(request.body)) as { addLabelIds: Array<string> };
-        if (mailbox.modifyRefusals > 0) {
+        const authorization = request.headers.authorization;
+        const outcome: ModifyOutcome = mailbox.modifyHangs
+          ? "hung"
+          : mailbox.modifyRefusals > 0
+            ? "refused"
+            : "applied";
+        mailbox.modifyAttempts.push(outcome);
+        mailbox.onWrite?.({ path: url.pathname, body, authorization, outcome });
+        if (outcome === "hung") return Effect.never;
+        if (outcome === "refused") {
           mailbox.modifyRefusals -= 1;
           return Effect.succeed(
             jsonResponse(request, 403, {
@@ -145,17 +158,8 @@ export const scriptedGmail = (
             }),
           );
         }
-        mailbox.onWrite?.({
-          path: url.pathname,
-          body,
-          authorization: request.headers.authorization,
-        });
         const messageId = url.pathname.split("/").at(-2) ?? "";
-        mailbox.labeled.push({
-          messageId,
-          labelIds: body.addLabelIds,
-          authorization: request.headers.authorization,
-        });
+        mailbox.labeled.push({ messageId, labelIds: body.addLabelIds, authorization });
         return Effect.succeed(
           jsonResponse(request, 200, { id: messageId, labelIds: ["Label_1", ...body.addLabelIds] }),
         );

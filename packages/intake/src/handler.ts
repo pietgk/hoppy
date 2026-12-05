@@ -103,7 +103,6 @@ export const IntakeHandlerLive = Layer.effect(
       action: "mark-handled";
     }) =>
       Effect.gen(function* () {
-        const at = DateTime.formatIso(yield* DateTime.now);
         const type = (yield* sourceTypeFor({ sourceId: row.sourceId }))[0]?.type;
         const applied =
           type === undefined
@@ -120,6 +119,7 @@ export const IntakeHandlerLive = Layer.effect(
                     Effect.succeed("Unknown intake source" as string | null),
                 }),
               );
+        const at = DateTime.formatIso(yield* DateTime.now);
         if (applied === null) yield* repo.markWritebackDone(row.id, at);
         else yield* repo.markWritebackFailed(row.id, applied, at, writebackAttemptLimit);
       });

@@ -29,7 +29,7 @@ const GetCard = Tool.make("get_card", {
 
 const MoveCard = Tool.make("move_card", {
   description:
-    "Move a board card to a column. Saves the column, intake status and one event together. A card moved to Handled also starts a write-back that labels its source message. The actor is a label, not an identity.",
+    "Move a board card to a column. Saves the column, intake status and one `column_changed` event together. A card moved to Handled also writes a `writeback_due` event in the same transaction and starts a write-back that labels its source message. The actor is a label, not an identity.",
   parameters: MoveCardRequest,
   success: CardDetail,
   failure: MoveCardFailure,

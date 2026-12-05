@@ -12,10 +12,12 @@ import { IntakeClient, IntakeClientLive } from "../packages/core/src/intake-clie
 const fakeIntake = fileURLToPath(new URL("./fake-intake-server.ts", import.meta.url));
 
 /**
- * Issue 6 review: pull and write-back share one `IntakeClient`, so two calls that arrive before
- * the first connection exists must share one Hoppy intake process, not start one each.
+ * Issue 6 review: pull and write-back share one `IntakeClient`. The layer stays open across
+ * every call and assertion, so the child it starts is still the one the calls use.
  */
-it.live("calls that arrive together start one Hoppy intake process", () =>
+const withClient = <A, E>(
+  use: (client: IntakeClient["Service"], spawns: () => number) => Effect.Effect<A, E>,
+) =>
   Effect.gen(function* () {
     const spawnLog = join(tmpdir(), `hoppy-intake-spawns-${randomUUID()}.log`);
     yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(spawnLog, { force: true })));
@@ -29,18 +31,45 @@ it.live("calls that arrive together start one Hoppy intake process", () =>
     const config = ConfigProvider.layer(
       ConfigProvider.fromEnvRecord({ HOPPY_INTAKE_ENTRY: fakeIntake }),
     );
-    const client = yield* IntakeClient.pipe(
-      Effect.provide(
-        IntakeClientLive.pipe(Layer.provide(NodeServices.layer), Layer.provide(config)),
-      ),
-    );
-    const listed = yield* Effect.all([client.listNew(), client.listNew(), client.listNew()], {
-      concurrency: "unbounded",
-    });
-    assert.deepStrictEqual(
-      listed.map((intakes) => intakes.length),
-      [1, 1, 1],
-    );
-    assert.equal(readFileSync(spawnLog, "utf8").split("\n").filter(Boolean).length, 1);
-  }).pipe(Effect.scoped),
+    const layer = IntakeClientLive.pipe(Layer.provide(NodeServices.layer), Layer.provide(config));
+    const spawns = () => {
+      try {
+        return readFileSync(spawnLog, "utf8").split("\n").filter(Boolean).length;
+      } catch {
+        return 0;
+      }
+    };
+    return yield* Effect.gen(function* () {
+      return yield* use(yield* IntakeClient, spawns);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped);
+
+it.live("calls that arrive together start one Hoppy intake process", () =>
+  withClient((client, spawns) =>
+    Effect.gen(function* () {
+      const listed = yield* Effect.all([client.listNew(), client.listNew(), client.listNew()], {
+        concurrency: "unbounded",
+      });
+      assert.deepStrictEqual(
+        listed.map((intakes) => intakes.length),
+        [1, 1, 1],
+      );
+      assert.equal(spawns(), 1);
+    }),
+  ),
+);
+
+it.live("a tool's own rejection leaves the connection to the other worker's call open", () =>
+  withClient((client, spawns) =>
+    Effect.gen(function* () {
+      const [rejected, listed] = yield* Effect.all(
+        [Effect.result(client.requestMarkHandled("gmail_examplemessage1")), client.listNew()],
+        { concurrency: "unbounded" },
+      );
+      assert.equal(rejected._tag, "Failure");
+      assert.equal(listed.length, 1);
+      assert.equal((yield* client.listNew()).length, 1);
+      assert.equal(spawns(), 1);
+    }),
+  ),
 );

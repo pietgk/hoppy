@@ -132,9 +132,9 @@ export const WritebackRunnerLive = Layer.effect(
 
     const requestOne = (row: typeof DueRow.Type) =>
       Effect.gen(function* () {
-        const requested = yield* client.requestMarkHandled(row.intakeRef);
+        const writebackId = yield* client.requestMarkHandled(row.intakeRef);
         yield* append(row.itemId, row.cardId, "writeback_requested", receivedActor, {
-          writebackId: requested.id,
+          writebackId,
           dueEventId: row.dueEventId,
           action: "mark-handled",
         });

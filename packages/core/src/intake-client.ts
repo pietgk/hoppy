@@ -5,7 +5,6 @@ import {
   ProcessWritebacksResult,
   RequestWritebackResult,
   type WritebackState,
-  type WritebackStatus,
 } from "@hoppy/shared";
 import {
   Config,
@@ -20,7 +19,7 @@ import {
   Scope,
   Semaphore,
 } from "effect";
-import { McpClient, McpProtocol } from "effect/ai";
+import { McpClient, McpClientError, McpProtocol } from "effect/ai";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
@@ -53,12 +52,6 @@ export const callTimeout = Duration.seconds(30);
 /** What core needs of one canonical intake to ask for a write-back on it. */
 const IntakeOrigin = Schema.Struct({ sourceId: Schema.String, externalId: Schema.String });
 
-/** A write-back request as Hoppy intake holds it. */
-export interface RequestedWriteback {
-  readonly id: string;
-  readonly status: WritebackStatus;
-}
-
 export class IntakeClient extends Context.Service<
   IntakeClient,
   {
@@ -66,9 +59,7 @@ export class IntakeClient extends Context.Service<
     readonly listNew: () => Effect.Effect<ReadonlyArray<NewIntake>, IntakeClientError>;
     readonly ack: (ids: ReadonlyArray<string>) => Effect.Effect<void, IntakeClientError>;
     /** Asks Hoppy intake to mark the origin of one canonical intake handled. Repeats are safe. */
-    readonly requestMarkHandled: (
-      intakeRef: string,
-    ) => Effect.Effect<RequestedWriteback, IntakeClientError>;
+    readonly requestMarkHandled: (intakeRef: string) => Effect.Effect<string, IntakeClientError>;
     /** Has Hoppy intake apply the pending requests among `ids`, and reports each one's status. */
     readonly processWritebacks: (
       ids: ReadonlyArray<string>,
@@ -99,10 +90,16 @@ interface Connection {
   readonly mcp: McpClient.McpClient;
 }
 
+/** A tool that answered with an error leaves a healthy transport: only the call failed. */
+const toolRejected = (error: unknown): boolean =>
+  McpClientError.isMcpClientError(error) && error.reason._tag === "ToolError";
+
 /**
  * Starts Hoppy intake as a child process on the first call, and again after a failure.
- * Any failure or timeout closes the transport so a call still running on the child cannot
- * answer a later pull.
+ * A transport failure or timeout closes the transport so a call still running on the child
+ * cannot answer a later pull; a tool's own error does not, so it cannot abort the other
+ * worker's call. Starting and closing share one lock, so a replacement never starts before
+ * the child it replaces has finished closing.
  */
 export const IntakeClientLive = Layer.effect(
   IntakeClient,
@@ -137,21 +134,23 @@ export const IntakeClientLive = Layer.effect(
 
     /** Closes `which` only while it is still the open connection, never a newer one. */
     const disconnect = (which: Connection | undefined) =>
-      Effect.gen(function* () {
-        const closing = yield* Ref.modify(connection, (current) =>
-          Option.isSome(current) && (which === undefined || current.value === which)
-            ? ([current, Option.none<Connection>()] as const)
-            : ([Option.none<Connection>(), current] as const),
-        );
-        if (Option.isSome(closing)) yield* Scope.close(closing.value.scope, Exit.void);
-      });
+      opening.withPermits(1)(
+        Effect.gen(function* () {
+          const closing = yield* Ref.modify(connection, (current) =>
+            Option.isSome(current) && (which === undefined || current.value === which)
+              ? ([current, Option.none<Connection>()] as const)
+              : ([Option.none<Connection>(), current] as const),
+          );
+          if (Option.isSome(closing)) yield* Scope.close(closing.value.scope, Exit.void);
+        }),
+      );
 
     const call = <A, E, R>(use: (mcp: McpClient.McpClient) => Effect.Effect<A, E, R>) =>
       Effect.gen(function* () {
         const opened = yield* connect;
         return yield* use(opened.mcp).pipe(
           Effect.timeout(callTimeout),
-          Effect.tapError(() => disconnect(opened)),
+          Effect.tapError((error) => (toolRejected(error) ? Effect.void : disconnect(opened))),
         );
       }).pipe(Effect.mapError((error) => new IntakeClientError({ message: describe(error) })));
 
@@ -200,7 +199,7 @@ export const IntakeClientLive = Layer.effect(
             schema: RequestWritebackResult,
             arguments: { ...origin, action: "mark-handled" },
           });
-          return { id: requested.id, status: requested.status };
+          return requested.id;
         }),
       );
 

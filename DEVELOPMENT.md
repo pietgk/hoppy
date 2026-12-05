@@ -33,6 +33,7 @@ Each server has its own database file. Build first, then start Hoppy core; it st
 
 ```bash
 pnpm exec tsc -b && mkdir -p local
+set -a && . ./.env && set +a
 HOPPY_CORE_DB_PATH=./local/core.db HOPPY_INTAKE_DB_PATH=./local/intake.db \
   node --no-warnings packages/core/dist/main.js
 ```

@@ -96,6 +96,7 @@ it.live(
                   path: string;
                   body: unknown;
                   authorization: string | undefined;
+                  outcome: string;
                 },
             );
         } catch {
@@ -115,6 +116,18 @@ it.live(
         const card = board.cards[0];
         assert.ok(card);
         assert.equal(card.columnId, "col_new");
+        assert.deepStrictEqual(gmailWrites(), []);
+
+        // Each list_board starts another pull, and each pull fetches the same Gmail message
+        // again; Hoppy intake dedupes it, so the board keeps one card.
+        for (let again = 0; again < 3; again += 1) yield* call("list_board", Board, {});
+
+        const reopened = yield* call("move_card", CardDetail, {
+          cardId: card.id,
+          columnId: "col_needs_you",
+          actor: "the user",
+        });
+        assert.equal(reopened.intakeItem?.intakeStatus, "needs-you");
         assert.deepStrictEqual(gmailWrites(), []);
 
         yield* call("move_card", CardDetail, {
@@ -138,17 +151,27 @@ it.live(
             ["deduped", "hoppy-intake"],
             ["received", "hoppy-core"],
             ["column_changed", "the user"],
+            ["column_changed", "the user"],
             ["writeback_due", "hoppy-core"],
             ["writeback_requested", "hoppy-core"],
             ["writeback_labeled", "hoppy-intake"],
           ],
         );
         assert.equal(detail.intakeItem?.intakeStatus, "handled");
+        const finalBoard = yield* call("list_board", Board, {});
+        assert.deepStrictEqual(
+          finalBoard.cards.map((candidate) => candidate.id),
+          [card.id],
+        );
         const requested = detail.events.find((event) => event.type === "writeback_requested");
         return (JSON.parse(requested?.payload ?? "{}") as { writebackId: string }).writebackId;
       }).pipe(Effect.provide(stdioClient(coreEntry, env)), Effect.scoped);
 
       const writes = gmailWrites();
+      assert.deepStrictEqual(
+        writes.map((write) => write.outcome),
+        ["applied", "applied"],
+      );
       assert.deepStrictEqual(
         writes.map((write) => write.authorization),
         ["Bearer example-access-token", "Bearer example-access-token"],
@@ -157,7 +180,7 @@ it.live(
         writes.map((write) => [write.path.split("/").slice(-2).join("/"), write.body]),
         [
           [
-            "v1/users/me/labels".split("/").slice(-2).join("/"),
+            "me/labels",
             {
               name: "Hoppy/Handled",
               labelListVisibility: "labelShow",
