@@ -5,6 +5,7 @@ import { type HttpBody, HttpClient, HttpClientResponse } from "effect/http";
 export type GmailScript =
   | "live"
   | "single"
+  | "replay"
   | "later"
   | "invalid"
   | "missing-label"
@@ -63,11 +64,53 @@ const messageResponse = (id: string) => {
   };
 };
 
+/**
+ * What the scripted mailbox keeps of write-back: the label it created, every message it was
+ * asked to label, and how many label requests to refuse first. A refusal is a 403 that is not
+ * a quota, which Hoppy treats as rejected credentials and does not retry within the call.
+ */
+export type ModifyOutcome = "applied" | "refused" | "hung";
+
+export interface ScriptedMailbox {
+  readonly createdLabels: Array<string>;
+  readonly labeled: Array<{
+    readonly messageId: string;
+    readonly labelIds: ReadonlyArray<string>;
+    /** The Authorization header the request carried, so a call without a token is visible. */
+    readonly authorization: string | undefined;
+  }>;
+  modifyRefusals: number;
+  /** Every label request in order, so a refused or hanging attempt counts, not only a success. */
+  readonly modifyAttempts: Array<ModifyOutcome>;
+  /** When true, a label request never answers, as a stalled connection would. */
+  modifyHangs: boolean;
+  /** Called when a history response reports the message as added again, so a parent can count replays. */
+  readonly onHistory?: () => void;
+  /** Called for every write request, so a child process can report to its parent. */
+  readonly onWrite?: (entry: {
+    readonly path: string;
+    readonly body: unknown;
+    readonly authorization: string | undefined;
+    readonly outcome: ModifyOutcome;
+  }) => void;
+}
+
+export const newMailbox = (modifyRefusals = 0): ScriptedMailbox => ({
+  createdLabels: [],
+  labeled: [],
+  modifyRefusals,
+  modifyAttempts: [],
+  modifyHangs: false,
+});
+
+const handledLabelId = "Label_H";
+
 /** Scripted Gmail and token HTTP responses. It does not retry or walk history. */
 export const scriptedGmail = (
   urls: Array<string>,
   tokenBodies: Array<string>,
   script: GmailScript,
+  mailbox: ScriptedMailbox = newMailbox(),
 ) => {
   let labelStrikes = 0;
   return Layer.succeed(
@@ -85,6 +128,43 @@ export const scriptedGmail = (
             token_type: "Bearer",
             expires_in: 3600,
           }),
+        );
+      }
+      if (request.method === "POST" && url.pathname.endsWith("/labels")) {
+        const body: unknown = JSON.parse(requestText(request.body));
+        mailbox.onWrite?.({
+          path: url.pathname,
+          body,
+          authorization: request.headers.authorization,
+          outcome: "applied",
+        });
+        const name = (body as { name: string }).name;
+        mailbox.createdLabels.push(name);
+        return Effect.succeed(jsonResponse(request, 200, { id: handledLabelId, name }));
+      }
+      if (request.method === "POST" && url.pathname.endsWith("/modify")) {
+        const body = JSON.parse(requestText(request.body)) as { addLabelIds: Array<string> };
+        const authorization = request.headers.authorization;
+        const outcome: ModifyOutcome = mailbox.modifyHangs
+          ? "hung"
+          : mailbox.modifyRefusals > 0
+            ? "refused"
+            : "applied";
+        mailbox.modifyAttempts.push(outcome);
+        mailbox.onWrite?.({ path: url.pathname, body, authorization, outcome });
+        if (outcome === "hung") return Effect.never;
+        if (outcome === "refused") {
+          mailbox.modifyRefusals -= 1;
+          return Effect.succeed(
+            jsonResponse(request, 403, {
+              error: { errors: [{ reason: "insufficientPermissions" }] },
+            }),
+          );
+        }
+        const messageId = url.pathname.split("/").at(-2) ?? "";
+        mailbox.labeled.push({ messageId, labelIds: body.addLabelIds, authorization });
+        return Effect.succeed(
+          jsonResponse(request, 200, { id: messageId, labelIds: ["Label_1", ...body.addLabelIds] }),
         );
       }
       if (url.pathname.endsWith("/labels")) {
@@ -119,6 +199,7 @@ export const scriptedGmail = (
               : [
                   { id: "Label_9", name: "Other" },
                   { id: "Label_1", name: "Hoppy/In" },
+                  ...mailbox.createdLabels.map((name) => ({ id: handledLabelId, name })),
                 ];
         return Effect.succeed(jsonResponse(request, 200, { labels }));
       }
@@ -134,7 +215,7 @@ export const scriptedGmail = (
         );
       }
       if (url.pathname.endsWith("/messages")) {
-        if (script === "single") {
+        if (script === "single" || script === "replay") {
           return Effect.succeed(
             jsonResponse(request, 200, {
               messages: [{ id: "examplemessage1", threadId: "threadexample1" }],
@@ -164,6 +245,28 @@ export const scriptedGmail = (
       }
       if (url.pathname.endsWith("/history") && script === "single") {
         return Effect.succeed(jsonResponse(request, 200, { historyId: "200", history: [] }));
+      }
+      // Every fetch after the first reports the same message as added again, as Gmail can.
+      if (url.pathname.endsWith("/history") && script === "replay") {
+        mailbox.onHistory?.();
+        return Effect.succeed(
+          jsonResponse(request, 200, {
+            historyId: "200",
+            history: [
+              {
+                messagesAdded: [
+                  {
+                    message: {
+                      id: "examplemessage1",
+                      threadId: "threadexample1",
+                      labelIds: ["Label_1"],
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        );
       }
       if (url.pathname.endsWith("/history")) {
         return Effect.succeed(

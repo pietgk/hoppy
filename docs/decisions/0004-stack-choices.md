@@ -26,6 +26,6 @@ The public-preview pin of `@effect/ui` at commit `dec1ca9` is retired. Effect 4.
 ## Left open
 
 - The browser page mounts the Hoppy board and loads it through an empty board client. `CoreBoardClient` reads Hoppy core over stdio from Node (covered by the smoke test). A browser transport is not wired yet.
-- Hoppy core registers `list_board`, `get_card`, and `move_card`. Hoppy intake registers `list_new_intakes`, `get_intake`, `request_writeback`, and `ack_intakes`. `ack_intakes` is the acknowledgement in [ADR 0006](0006-intake-to-core-handoff.md). Hoppy core calls `list_new_intakes` and `ack_intakes` over a stdio MCP client and starts Hoppy intake on its first pull.
+- Hoppy core registers `list_board`, `get_card`, and `move_card`. Hoppy intake registers `list_new_intakes`, `get_intake`, `request_writeback`, `process_writebacks` ([ADR 0010](0010-gmail-label-write-back.md)) and `ack_intakes`. `ack_intakes` is the acknowledgement in [ADR 0006](0006-intake-to-core-handoff.md). Hoppy core calls `list_new_intakes` and `ack_intakes` over a stdio MCP client and starts Hoppy intake on its first pull.
 - `move_card` applies the intake-status transition table in `@hoppy/shared`. The caller names the actor; it is a label, not an authenticated identity.
 - Digest and Pipeline are placeholder tabs. The v1 board is three columns (New, Needs-you, Handled). The mockup's extra columns are exploratory.

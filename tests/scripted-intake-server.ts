@@ -1,9 +1,11 @@
+import { appendFileSync } from "node:fs";
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { ConfigProvider, Layer } from "effect";
+import { ConfigProvider, Effect, Layer } from "effect";
+import { IntakeHandler } from "../packages/intake/src/handler.ts";
 import { IntakeTest } from "../packages/intake/src/runtime.ts";
 import { IntakeServer } from "../packages/intake/src/server.ts";
 import { withStderrLogs } from "../packages/intake/src/stderr-logger.ts";
-import { scriptedGmail } from "./gmail-http-script.ts";
+import { newMailbox, scriptedGmail } from "./gmail-http-script.ts";
 
 const env = {
   HOPPY_INTAKE_DB_PATH: process.env.HOPPY_INTAKE_DB_PATH ?? ":memory:",
@@ -12,10 +14,47 @@ const env = {
   GMAIL_REFRESH_TOKEN: "example-refresh-token",
   GMAIL_LABEL_IN: "Hoppy/In",
 };
+/** The parent reads these lines to see what Hoppy intake asked the scripted mailbox to change. */
+const writeLog = process.env.SCRIPTED_GMAIL_WRITE_LOG;
+const readLog = process.env.SCRIPTED_GMAIL_READ_LOG;
+const mailbox = {
+  ...newMailbox(),
+  onHistory: () => {
+    if (readLog !== undefined) appendFileSync(readLog, "history\n");
+  },
+  onWrite: (entry: {
+    path: string;
+    body: unknown;
+    authorization: string | undefined;
+    outcome: string;
+  }) => {
+    if (writeLog !== undefined) appendFileSync(writeLog, `${JSON.stringify(entry)}\n`);
+  },
+};
 const intake = IntakeTest.pipe(
-  Layer.provide(scriptedGmail([], [], "single")),
+  Layer.provide(scriptedGmail([], [], "replay", mailbox)),
   Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))),
 );
+/** The parent reads these lines to see which write-back requests Hoppy intake received. */
+const callLog = process.env.SCRIPTED_INTAKE_CALL_LOG;
+const logged = Layer.effect(
+  IntakeHandler,
+  Effect.gen(function* () {
+    const handler = yield* IntakeHandler;
+    return IntakeHandler.of({
+      ...handler,
+      requestWriteback: (request) =>
+        Effect.sync(() => {
+          if (callLog !== undefined) appendFileSync(callLog, "request_writeback\n");
+        }).pipe(Effect.andThen(handler.requestWriteback(request))),
+    });
+  }),
+).pipe(Layer.provide(intake));
 withStderrLogs(
-  Layer.launch(IntakeServer.pipe(Layer.provide(intake), Layer.provide(NodeServices.layer))),
+  Layer.launch(
+    IntakeServer.pipe(
+      Layer.provide(Layer.mergeAll(intake, logged)),
+      Layer.provide(NodeServices.layer),
+    ),
+  ),
 ).pipe(NodeRuntime.runMain);

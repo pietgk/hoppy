@@ -9,6 +9,8 @@ const neutralTitle = "(No subject)";
 
 const accepted = (intake: NewIntake) => ({
   id: intake.id,
+  dedupeKey: intake.dedupeKey,
+  firstSeenAt: intake.firstSeenAt,
   kind: intake.sourceType,
   title: (intake.title ?? "").trim() === "" ? neutralTitle : (intake.title ?? ""),
   summary: intake.summary ?? "",

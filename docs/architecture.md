@@ -17,9 +17,9 @@ flowchart LR
 
 Rules: the UI talks only to Hoppy core. Only Hoppy core touches core.db; only Hoppy intake touches intake.db; no cross-database foreign keys, they reference each other by ID via MCP. Intake sources are registered only through Hoppy intake's IntakeSource interface / the handler. FirstMate has no connection to either server.
 
-Hoppy core runs one in-flight pull, every 60 seconds and in the background when `list_board` runs. `list_board` reads `core.db` and does not wait for that pull. The pull canonicalizes each raw intake whose `canonical_id` is null, returns undelivered canonical intakes (`list_new_intakes`, limit 100), and Hoppy core upserts an intake item by `intake_ref`: one transaction saves the item, its card in New and a `received` event. It acknowledges with `ack_intakes` only after that commit. See [ADR 0006](decisions/0006-intake-to-core-handoff.md).
+Hoppy core runs one in-flight pull, every 60 seconds and in the background when `list_board` runs. `list_board` reads `core.db` and does not wait for that pull. The pull canonicalizes each raw intake whose `canonical_id` is null, returns undelivered canonical intakes (`list_new_intakes`, limit 100), and Hoppy core upserts an intake item by `intake_ref`: one transaction saves the item, its card in New and the `fetched`, `deduped` and `received` events ([ADR 0010](decisions/0010-gmail-label-write-back.md)). It acknowledges with `ack_intakes` only after that commit. See [ADR 0006](decisions/0006-intake-to-core-handoff.md).
 
-Hoppy core's MCP tools are `list_board`, `get_card` and `move_card`. `move_card` takes a card id, a column id and an actor label. It saves the new column, the intake status and one `column_changed` event together, or changes nothing.
+Hoppy intake applies a queued write-back through `IntakeSource.applyWriteback`; the Gmail source adds a label with `messages.modify`. Hoppy core's MCP tools are `list_board`, `get_card` and `move_card`. `move_card` takes a card id, a column id and an actor label. It saves the new column, the intake status and one `column_changed` event together, or changes nothing. A move to Handled also writes a `writeback_due` event in that transaction.
 
 ## Databases
 
@@ -37,11 +37,12 @@ flowchart TB
       raw_intake["raw_intake"]
       canonical_intake["canonical_intake"]
       writeback_queue["writeback_queue"]
+      writeback_attempt["writeback_attempt"]
     end
     coreDb -.->|"ids over MCP, no foreign keys"| intakeDb
 ```
 
-`core.db` holds intake items, board columns, board cards, and the append-only intake event log. `intake.db` holds intake sources, fetch cursors, raw intakes, canonical intakes, and the write-back queue. `canonical_intake.delivered_at` stays null until Hoppy core acknowledges the id. A raw intake with `canonical_id` null is waiting to become a canonical intake. Hoppy intake migration `0002_raw_intake_identity` adds `raw_intake.fetched_cursor`, `UNIQUE (source_id, external_id)`, `raw_intake.canonical_id`, and `canonical_intake.delivered_at`, and drops `intake_link`. `0001_initial` is frozen ([ADR 0007](decisions/0007-schema-migrations.md)). Hoppy core migration `0002_intake_ref_unique` makes `intake_item.intake_ref` unique and drops `duty_bot`, `dispatch_rule` and `intake_item.duty_bot`; `duty_bot` and `dispatch_rule` are not in the v1 schema. See [ADR 0002](decisions/0002-one-sqlite-database-per-server.md) and [ADR 0006](decisions/0006-intake-to-core-handoff.md).
+`core.db` holds intake items, board columns, board cards, and the append-only intake event log. `intake.db` holds intake sources, fetch cursors, raw intakes, canonical intakes, the write-back queue and each write-back attempt's outcome. `canonical_intake.delivered_at` stays null until Hoppy core acknowledges the id. A raw intake with `canonical_id` null is waiting to become a canonical intake. Hoppy intake migration `0002_raw_intake_identity` adds `raw_intake.fetched_cursor`, `UNIQUE (source_id, external_id)`, `raw_intake.canonical_id`, and `canonical_intake.delivered_at`, and drops `intake_link`. Hoppy intake migration `0003_writeback_progress` adds `attempts`, `last_error` and `updated_at` to `writeback_queue`, a `writeback_attempt` table for each attempt's outcome, and a unique index on source, message and action. `0001_initial` is frozen ([ADR 0007](decisions/0007-schema-migrations.md)). Hoppy core migration `0002_intake_ref_unique` makes `intake_item.intake_ref` unique and drops `duty_bot`, `dispatch_rule` and `intake_item.duty_bot`; `duty_bot` and `dispatch_rule` are not in the v1 schema. Hoppy core migration `0003_writeback_keys` adds the generated columns `due_event_id` and `writeback_id` to `intake_event`, indexed for the write-back runner. See [ADR 0002](decisions/0002-one-sqlite-database-per-server.md) and [ADR 0006](decisions/0006-intake-to-core-handoff.md).
 
 Gmail labels are a view generated from Hoppy core, not the source of truth. See [ADR 0001](decisions/0001-routing-log-in-hoppy-core.md).
 

@@ -10,6 +10,8 @@ import { CorePull } from "./runtime.ts";
 
 const applicationReceived: NewIntake = {
   id: "gmail_examplemessage1",
+  dedupeKey: "gmail\u001fexamplemessage1",
+  firstSeenAt: "2024-01-01T00:00:00.000Z",
   sourceType: "gmail",
   title: "Application received — Example Co",
   summary: "Thanks for applying to Example Co",
@@ -38,6 +40,10 @@ const makeIntake = Effect.gen(function* () {
         if (failure !== undefined) return yield* failure;
         yield* Queue.offer(acks, ids);
       }),
+    requestMarkHandled: () =>
+      Effect.fail(new IntakeClientError({ message: "write-back is not under test here" })),
+    processWritebacks: () =>
+      Effect.fail(new IntakeClientError({ message: "write-back is not under test here" })),
   });
   return { client, calls, acks, ackFailures };
 });
@@ -179,7 +185,7 @@ it.effect("a missing subject gets a neutral title", () =>
       const store = yield* BoardStore;
       yield* pull.request();
       yield* Deferred.succeed(yield* Queue.take(intake.calls), [
-        { id: "gmail_nosubject", sourceType: "gmail", title: "  ", summary: "Hello" },
+        { ...applicationReceived, id: "gmail_nosubject", title: "  ", summary: "Hello" },
       ]);
       yield* Queue.take(intake.acks);
       assert.deepStrictEqual(

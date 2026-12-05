@@ -23,7 +23,7 @@ Hoppy core owns the migrations for `core.db`. Hoppy intake owns the migrations f
 To add a migration:
 
 1. Open the migration record in the server that owns the database (`coreMigrations` or `intakeMigrations`).
-2. Add the next key after the latest one. Hoppy intake already has `0002_raw_intake_identity`, so the next intake key is `0003_short_name`. The number is the id. The text after the underscore is the name. Ids are applied in order and are not reused.
+2. Add the next unused key after the latest one in that record, for example `0004_short_name` when the latest is `0003_...`. The number is the id. The text after the underscore is the name. Ids are applied in order and are not reused.
 3. Set the value to an Effect that uses `SqlClient` and changes the schema (a new table, a new column, or a backfill). The migrator runs it once, in a transaction.
 4. Leave the other server's record unchanged. A change to a table `0001_initial` already creates is still a new id. `0001_initial` is not edited.
 
@@ -34,10 +34,10 @@ Each server has its own database file. Build first, then start Hoppy core; it st
 ```bash
 pnpm exec tsc -b && mkdir -p local
 HOPPY_CORE_DB_PATH=./local/core.db HOPPY_INTAKE_DB_PATH=./local/intake.db \
-  node --no-warnings packages/core/dist/main.js
+  node --no-warnings --env-file=.env packages/core/dist/main.js
 ```
 
-Hoppy core reads only `HOPPY_CORE_DB_PATH`. Hoppy intake reads `HOPPY_INTAKE_DB_PATH` and the Gmail settings, which the child process inherits. `HOPPY_INTAKE_ENTRY` overrides the path to Hoppy intake's built `main.js`. A database path left unset means an in-memory database that is gone on restart. Stop and start core with the same `HOPPY_CORE_DB_PATH` to keep the board: a restart redelivers any intake whose acknowledgement was lost and creates no duplicate card.
+`--env-file=.env` reads the local `.env` as data, never as shell code, and needs Node 20.6 or later. Hoppy core reads only `HOPPY_CORE_DB_PATH`. Hoppy intake reads `HOPPY_INTAKE_DB_PATH` and the Gmail settings, which the child process inherits. `HOPPY_INTAKE_ENTRY` overrides the path to Hoppy intake's built `main.js`. A database path left unset means an in-memory database that is gone on restart. Stop and start core with the same `HOPPY_CORE_DB_PATH` to keep the board: a restart redelivers any intake whose acknowledgement was lost and creates no duplicate card.
 
 ## Infinitary integration
 
@@ -104,6 +104,12 @@ The workbench is a page on that same dev server. `/__workbench` lists the Cases.
 
 Hoppy intake canonicalizes stored raw intakes and returns undelivered rows oldest first. `list_new_intakes` accepts a limit from 1 to 100 and defaults to 100. Delivery is at least once: core acknowledges committed rows with `ack_intakes`, and an unacknowledged row appears again. A Gmail fetch failure fails the list call and leaves the backlog waiting.
 
+## Label write-back
+
+Moving a board card to Handled, from the UI or an MCP client through `move_card`, labels its Gmail message `Hoppy/Handled`. Core then asks Hoppy intake to queue the request (`request_writeback`) and has intake apply it (`process_writebacks`). Intake creates the label if the mailbox has none, adds it to the message, and removes nothing. Gmail is a view of the board and never the source of truth ([ADR 0001](docs/decisions/0001-routing-log-in-hoppy-core.md)).
+
+Every step is a row in core's append-only `intake_event` log: `fetched` and `deduped` (actor `hoppy-intake`) and `received` when the item arrives, then `column_changed` and `writeback_due` when the card is moved to Handled, `writeback_requested`, and `writeback_labeled` or `writeback_failed` for each attempt. `writeback_queue` in `intake.db` holds `status`, `attempts`, `last_error` and `updated_at`, `writeback_attempt` keeps each attempt's outcome, and the queue allows one request per source, message and action. A failed attempt keeps the request pending and is tried again on core's 60-second timer, up to five attempts, after which it stays `failed`. A call to `process_writebacks` applies at most three requests, and one attempt that takes longer than eight seconds counts as failed. A card handled before this feature has no `writeback_due` event and is not labeled. See [ADR 0010](docs/decisions/0010-gmail-label-write-back.md).
+
 ## Gmail intake source
 
 Hoppy intake fetches one Gmail label into `intake.db`. Copy `.env.example` to `.env`, fill the client id and secret on your machine, then run `pnpm gmail:auth` to add the refresh token. `.env` is gitignored. Do not commit tokens or mailbox contents.
@@ -114,11 +120,11 @@ Hoppy intake fetches one Gmail label into `intake.db`. Copy `.env.example` to `.
 | `GMAIL_CLIENT_SECRET` | OAuth client secret                                                            |
 | `GMAIL_REFRESH_TOKEN` | Refresh token for the one Gmail account                                        |
 | `GMAIL_LABEL_IN`      | Label to fetch. Default `Hoppy/In`. Read when the intake source layer is built |
-| `GMAIL_LABEL_HANDLED` | Reserved for label write-back. This fetch does not read it                     |
+| `GMAIL_LABEL_HANDLED` | Label that write-back applies to a handled message. Default `Hoppy/Handled`    |
 
 Create the label in Gmail before the first fetch. Create a Desktop OAuth client in Google Cloud, enable the Gmail API, and add the test account under the OAuth audience. Put the client id and client secret in `.env` (`GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`).
 
-Run `pnpm gmail:auth` once. It opens Google sign-in in the browser, asks for both `https://www.googleapis.com/auth/gmail.readonly` (fetch) and `https://www.googleapis.com/auth/gmail.modify` (label write-back), and writes `GMAIL_REFRESH_TOKEN` into `.env`. It writes the new `.env` to a temporary file beside it that only your account can read (mode 0600), then renames that file over `.env`, so the token is never in a file other users on the machine can read. If the temporary file cannot be made private, the script writes nothing and `.env` stays as it was. A drive that ignores ownership, such as a FAT or exFAT disk, lets every local user read every file, so keep `.env` on a disk with Unix permissions. The script never prints the token or the client secret. Google issues a refresh token only when the consent screen is shown, so the script asks for consent every time. A token with only `gmail.readonly` fetches, and its write-backs fail.
+Run `pnpm gmail:auth` once. It opens Google sign-in in the browser, asks for both `https://www.googleapis.com/auth/gmail.readonly` (fetch) and `https://www.googleapis.com/auth/gmail.modify` (label write-back), and writes `GMAIL_REFRESH_TOKEN` into `.env`. It writes the new `.env` to a temporary file beside it that only your account can read (mode 0600), then renames that file over `.env`, so the token is never in a file other users on the machine can read. If the temporary file cannot be made private, the script writes nothing and `.env` stays as it was. A drive that ignores ownership, such as a FAT or exFAT disk, lets every local user read every file, so keep `.env` on a disk with Unix permissions. The script never prints the token or the client secret. Google issues a refresh token only when the consent screen is shown, so the script asks for consent every time. A token with only `gmail.readonly` fetches, and its write-backs fail. A token without the modify scope fetches, and its write-backs fail and show as `writeback_failed` events. `.env` is for local runs only: the launch command above loads it. In Infinitary, enter the same values as hidden secrets, as described under Infinitary integration.
 
 The live client reads Gmail configuration through Effect `Config`, caches the access token in memory, lists messages for that label, and stores the mailbox history id in `fetch_cursor`. The next fetch resumes from that cursor. An expired history id lists the label again and records that on `fetch_cursor`. Quota and server errors are retried; a rejected token is not. See [ADR 0005](docs/decisions/0005-gmail-fetch-cursor.md) and [ADR 0008](docs/decisions/0008-effect-conventions.md).
 

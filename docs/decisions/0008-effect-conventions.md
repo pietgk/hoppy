@@ -8,7 +8,7 @@ Amends [ADR 0005](0005-gmail-fetch-cursor.md).
 
 Hoppy intake and Hoppy core use the Effect 4.2 names for the conventions in [AGENTS.md](../../AGENTS.md) and [ADR 0004](0004-stack-choices.md).
 
-Configuration is Effect `Config`, read from the `ConfigProvider` service. `GmailConfig` uses `Config.Redacted` for `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, and `GMAIL_REFRESH_TOKEN`, and `Config.String` for `GMAIL_LABEL_IN` with default `Hoppy/In`. A blank label uses that default. `DbConfig` is the database path for each server, default `:memory:`. Tests pass values with `ConfigProvider.fromEnvRecord`. Effect 4.2 has no `ConfigProvider.fromMap`; `fromEnvRecord` is the provider for an environment map. Layers do not read `process.env`.
+Configuration is Effect `Config`, read from the `ConfigProvider` service. `GmailConfig` uses `Config.Redacted` for `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, and `GMAIL_REFRESH_TOKEN`, and `Config.String` for `GMAIL_LABEL_IN` with default `Hoppy/In` and for `GMAIL_LABEL_HANDLED` with default `Hoppy/Handled`. A blank label uses that default. `DbConfig` is the database path for each server, default `:memory:`. Tests pass values with `ConfigProvider.fromEnvRecord`. Effect 4.2 has no `ConfigProvider.fromMap`; `fromEnvRecord` is the provider for an environment map. Layers do not read `process.env`.
 
 Each server has one composition root, `runtime.ts`, launched from `main.ts`. It builds one live layer and exports one test layer. A service module does not provide another service's layer. `IntakeHandlerLive`, `BoardStoreLive`, and the MCP server layers only construct their own service.
 

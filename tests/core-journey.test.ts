@@ -118,7 +118,11 @@ it.live(
         assert.equal(detail.intakeItem?.summary, "Thanks for applying to Example Co");
         assert.deepStrictEqual(
           detail.events.map((event) => [event.type, event.actor]),
-          [["received", "hoppy-core"]],
+          [
+            ["fetched", "hoppy-intake"],
+            ["deduped", "hoppy-intake"],
+            ["received", "hoppy-core"],
+          ],
         );
 
         const moved = yield* call("move_card", CardDetail, {
@@ -145,7 +149,7 @@ it.live(
         const detail = yield* call("get_card", CardDetail, { cardId });
         assert.deepStrictEqual(
           detail.events.map((event) => event.type),
-          ["received", "column_changed"],
+          ["fetched", "deduped", "received", "column_changed"],
         );
       }).pipe(Effect.provide(coreClient(env)), Effect.scoped);
       yield* secondRun;
@@ -196,7 +200,11 @@ it.live("issues 3 and 4: a scripted Gmail message reaches core through both real
       const deliveredAt = yield* delivered;
       assert.deepStrictEqual(
         detail.events.map((event) => [event.type, event.actor]),
-        [["received", "hoppy-core"]],
+        [
+          ["fetched", "hoppy-intake"],
+          ["deduped", "hoppy-intake"],
+          ["received", "hoppy-core"],
+        ],
       );
       const moved = yield* call("move_card", CardDetail, {
         cardId: card.id,
@@ -225,7 +233,7 @@ it.live("issues 3 and 4: a scripted Gmail message reaches core through both real
       const detail = yield* call("get_card", CardDetail, { cardId });
       assert.deepStrictEqual(
         detail.events.map((event) => event.type),
-        ["received", "column_changed"],
+        ["fetched", "deduped", "received", "column_changed"],
       );
       if (process.env.HOPPY_JOURNEY_EVIDENCE === "1")
         console.log(

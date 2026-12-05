@@ -6,6 +6,8 @@ import {
   IntakeList,
   IntakeReadError,
   ListIntakesRequest,
+  ProcessWritebacksRequest,
+  ProcessWritebacksResult,
   RequestWritebackRequest,
   RequestWritebackResult,
   UnknownIntake,
@@ -39,7 +41,20 @@ const RequestWriteback = Tool.make("request_writeback", {
   success: RequestWritebackResult,
   failure: Schema.Union([IntakeReadError, UnknownWritebackTarget]),
 });
-const IntakeTools = Toolkit.make(ListNewIntakes, GetIntake, AckIntakes, RequestWriteback);
+const ProcessWritebacks = Tool.make("process_writebacks", {
+  description:
+    "Apply the pending write-backs among the given ids at their sources, at most 3 per call (the first pending ids in order), then report each id's status and recorded attempt outcomes.",
+  parameters: ProcessWritebacksRequest,
+  success: ProcessWritebacksResult,
+  failure: IntakeReadError,
+});
+const IntakeTools = Toolkit.make(
+  ListNewIntakes,
+  GetIntake,
+  AckIntakes,
+  RequestWriteback,
+  ProcessWritebacks,
+);
 const handlers = Layer.unwrap(
   Effect.gen(function* () {
     const handler = yield* IntakeHandler;
@@ -48,6 +63,7 @@ const handlers = Layer.unwrap(
       get_intake: ({ id }) => handler.getIntake(id),
       ack_intakes: ({ ids }) => handler.ackIntakes(ids),
       request_writeback: (request) => handler.requestWriteback(request),
+      process_writebacks: ({ ids }) => handler.processWritebacks(ids),
     });
   }),
 );

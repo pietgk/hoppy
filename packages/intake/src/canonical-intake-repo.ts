@@ -1,4 +1,9 @@
-import { IntakeSourceType, UnknownIntake, UnknownWritebackTarget } from "@hoppy/shared";
+import {
+  IntakeSourceType,
+  UnknownIntake,
+  UnknownWritebackTarget,
+  WritebackStatus,
+} from "@hoppy/shared";
 import { Context, DateTime, Effect, Layer, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
@@ -36,6 +41,37 @@ const Writeback = Schema.Struct({
   externalId: Schema.String,
   action: Schema.Literal("mark-handled"),
 });
+const WritebackRow = Schema.Struct({
+  id: Schema.String,
+  sourceId: Schema.String,
+  externalId: Schema.String,
+  action: Schema.Literal("mark-handled"),
+  status: WritebackStatus,
+  attempts: Schema.Int,
+  lastError: Schema.NullOr(Schema.String),
+});
+/** A queue row as stored. */
+export type WritebackRow = typeof WritebackRow.Type;
+const WritebackKey = Schema.Struct({
+  sourceId: Schema.String,
+  externalId: Schema.String,
+  action: Schema.Literal("mark-handled"),
+});
+const AttemptRow = Schema.Struct({
+  writebackId: Schema.String,
+  attempt: Schema.Int,
+  error: Schema.NullOr(Schema.String),
+  at: Schema.String,
+});
+/** One attempt at a write-back, kept when the row moves on. */
+export type WritebackAttemptRow = typeof AttemptRow.Type;
+const WritebackDone = Schema.Struct({ id: Schema.String, at: Schema.String });
+const WritebackFailure = Schema.Struct({
+  id: Schema.String,
+  error: Schema.String,
+  at: Schema.String,
+  limit: Schema.Int,
+});
 type DbError = SqlError | Schema.SchemaError;
 
 export class CanonicalIntakeRepo extends Context.Service<
@@ -47,20 +83,30 @@ export class CanonicalIntakeRepo extends Context.Service<
     readonly acknowledge: (
       ids: ReadonlyArray<string>,
     ) => Effect.Effect<{ ids: ReadonlyArray<string> }, DbError | UnknownIntake>;
+    /**
+     * Queues one request per source, message and action. A repeat returns the row already
+     * there, whatever its status, and changes nothing.
+     */
     readonly enqueueWriteback: (target: {
       sourceId: string;
       externalId: string;
       action: "mark-handled";
-    }) => Effect.Effect<
-      {
-        id: string;
-        sourceId: string;
-        externalId: string;
-        action: "mark-handled";
-        status: "pending";
-      },
-      DbError | UnknownWritebackTarget
-    >;
+    }) => Effect.Effect<WritebackRow, DbError | UnknownWritebackTarget>;
+    readonly writebacks: (
+      ids: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<WritebackRow>, DbError>;
+    /** Every recorded attempt of the given requests, oldest first. */
+    readonly attempts: (
+      ids: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<WritebackAttemptRow>, DbError>;
+    readonly markWritebackDone: (id: string, at: string) => Effect.Effect<void, DbError>;
+    /** Counts one failed attempt. The row stays `pending` until `limit` attempts, then `failed`. */
+    readonly markWritebackFailed: (
+      id: string,
+      error: string,
+      at: string,
+      limit: number,
+    ) => Effect.Effect<void, DbError>;
   }
 >()("@hoppy/intake/CanonicalIntakeRepo") {}
 
@@ -113,10 +159,45 @@ export const CanonicalIntakeRepoLive = Layer.effect(
       execute: (r) =>
         sql`SELECT id FROM raw_intake WHERE source_id = ${r.sourceId} AND external_id = ${r.externalId} LIMIT 1`,
     });
+    const writebackColumns = sql`id, source_id AS sourceId, external_id AS externalId, action, status, attempts, last_error AS lastError`;
     const enqueue = SqlSchema.void({
-      Request: Writeback,
+      Request: Schema.Struct({ ...Writeback.fields, at: Schema.String }),
       execute: (r) =>
-        sql`INSERT INTO writeback_queue (id, source_id, external_id, action, status) VALUES (${r.id}, ${r.sourceId}, ${r.externalId}, ${r.action}, 'pending')`,
+        sql`INSERT INTO writeback_queue (id, source_id, external_id, action, status, attempts, updated_at) VALUES (${r.id}, ${r.sourceId}, ${r.externalId}, ${r.action}, 'pending', 0, ${r.at}) ON CONFLICT (source_id, external_id, action) DO NOTHING`,
+    });
+    const writebackByKey = SqlSchema.findAll({
+      Request: WritebackKey,
+      Result: WritebackRow,
+      execute: (r) =>
+        sql`SELECT ${writebackColumns} FROM writeback_queue WHERE source_id = ${r.sourceId} AND external_id = ${r.externalId} AND action = ${r.action}`,
+    });
+    const writebacksByIds = SqlSchema.findAll({
+      Request: Ids,
+      Result: WritebackRow,
+      execute: (r) =>
+        sql`SELECT ${writebackColumns} FROM writeback_queue WHERE id IN ${sql.in(r.ids)} ORDER BY rowid`,
+    });
+    const attemptsByIds = SqlSchema.findAll({
+      Request: Ids,
+      Result: AttemptRow,
+      execute: (r) =>
+        sql`SELECT writeback_id AS writebackId, attempt, error, at FROM writeback_attempt WHERE writeback_id IN ${sql.in(r.ids)} ORDER BY writeback_id, attempt`,
+    });
+    /** Copies the attempt just counted on the row. A row that was not pending adds nothing. */
+    const recordAttempt = (id: string, at: string) => sql`
+      INSERT OR IGNORE INTO writeback_attempt (writeback_id, attempt, error, at)
+      SELECT id, attempts, last_error, ${at} FROM writeback_queue
+      WHERE id = ${id} AND attempts > 0 AND updated_at = ${at}
+    `;
+    const writebackDone = SqlSchema.void({
+      Request: WritebackDone,
+      execute: (r) =>
+        sql`UPDATE writeback_queue SET status = 'done', attempts = attempts + 1, last_error = NULL, updated_at = ${r.at} WHERE id = ${r.id} AND status = 'pending'`,
+    });
+    const writebackFailed = SqlSchema.void({
+      Request: WritebackFailure,
+      execute: (r) =>
+        sql`UPDATE writeback_queue SET attempts = attempts + 1, last_error = ${r.error}, updated_at = ${r.at}, status = CASE WHEN attempts + 1 >= ${r.limit} THEN 'failed' ELSE 'pending' END WHERE id = ${r.id} AND status = 'pending'`,
     });
     const canonicalizeQueue = sql.withTransaction(
       Effect.gen(function* () {
@@ -168,10 +249,20 @@ export const CanonicalIntakeRepoLive = Layer.effect(
           Effect.gen(function* () {
             if ((yield* target(input)).length === 0)
               return yield* new UnknownWritebackTarget(input);
-            const id = `wb_${yield* random.uuidV4()}`;
-            yield* enqueue({ id, ...input });
-            return { id, ...input, status: "pending" as const };
+            const at = DateTime.formatIso(yield* DateTime.now);
+            yield* enqueue({ id: `wb_${yield* random.uuidV4()}`, ...input, at });
+            const row = (yield* writebackByKey(input))[0];
+            if (row === undefined) return yield* new UnknownWritebackTarget(input);
+            return row;
           }),
+        ),
+      writebacks: (ids) => (ids.length === 0 ? Effect.succeed([]) : writebacksByIds({ ids })),
+      attempts: (ids) => (ids.length === 0 ? Effect.succeed([]) : attemptsByIds({ ids })),
+      markWritebackDone: (id, at) =>
+        sql.withTransaction(writebackDone({ id, at }).pipe(Effect.andThen(recordAttempt(id, at)))),
+      markWritebackFailed: (id, error, at, limit) =>
+        sql.withTransaction(
+          writebackFailed({ id, error, at, limit }).pipe(Effect.andThen(recordAttempt(id, at))),
         ),
     };
   }),

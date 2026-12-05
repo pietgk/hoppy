@@ -66,12 +66,21 @@ export const MoveCardFailure = Schema.Union([
 /** What a pull takes from a canonical intake. */
 export interface AcceptedIntake {
   readonly id: string;
+  /**
+   * The dedupe key and first-seen time from Hoppy intake, logged as the fetch and dedupe steps.
+   * Events carry the time core logged them so the log keeps its order; first-seen is in the payload.
+   */
+  readonly dedupeKey: string;
+  readonly firstSeenAt: string;
   readonly kind: string;
   readonly title: string;
   readonly summary: string;
 }
 
 export const receivedActor = "hoppy-core";
+
+/** Actor of the fetch and dedupe events, which Hoppy intake did before core saw the intake. */
+export const fetchedActor = "hoppy-intake";
 
 const Empty = Schema.Struct({});
 const CardIdRow = Schema.Struct({ cardId: Schema.String });
@@ -93,7 +102,7 @@ export class BoardStore extends Context.Service<
     readonly listBoard: () => Effect.Effect<typeof Board.Type, BoardReadError>;
     readonly getCard: (cardId: string) => Effect.Effect<CardDetail, BoardReadError | CardNotFound>;
     /**
-     * Saves one intake item, its card in New and a `received` event in one transaction.
+     * Saves one intake item, its card in New and its `fetched`, `deduped` and `received` events in one transaction.
      * An intake already accepted changes nothing, even if its card has moved on.
      */
     readonly acceptIntake: (
@@ -287,6 +296,20 @@ export const BoardStoreLive = Layer.effect(
             yield* sql`
               INSERT INTO intake_event (id, intake_item_id, card_id, type, actor, payload, at)
               VALUES (
+                ${`evt_${yield* random.uuidV4()}`}, ${itemId}, ${cardId}, 'fetched', ${fetchedActor},
+                ${JSON.stringify({ sourceType: intake.kind, firstSeenAt: intake.firstSeenAt })}, ${at}
+              )
+            `;
+            yield* sql`
+              INSERT INTO intake_event (id, intake_item_id, card_id, type, actor, payload, at)
+              VALUES (
+                ${`evt_${yield* random.uuidV4()}`}, ${itemId}, ${cardId}, 'deduped', ${fetchedActor},
+                ${JSON.stringify({ dedupeKey: intake.dedupeKey })}, ${at}
+              )
+            `;
+            yield* sql`
+              INSERT INTO intake_event (id, intake_item_id, card_id, type, actor, payload, at)
+              VALUES (
                 ${eventId}, ${itemId}, ${cardId}, 'received', ${receivedActor},
                 ${JSON.stringify({ intakeRef: intake.id })}, ${at}
               )
@@ -340,6 +363,16 @@ export const BoardStoreLive = Layer.effect(
                 ${at}
               )
             `;
+            if (nextStatus === "handled") {
+              yield* sql`
+                INSERT INTO intake_event (id, intake_item_id, card_id, type, actor, payload, at)
+                VALUES (
+                  ${`evt_${yield* random.uuidV4()}`}, ${card.intakeItemId}, ${card.id},
+                  'writeback_due', ${receivedActor}, ${JSON.stringify({ moveEventId: eventId })},
+                  ${at}
+                )
+              `;
+            }
             const moved = (yield* cardById({ id: card.id }))[0];
             if (moved === undefined) return yield* new CardNotFound({ cardId: card.id });
             return yield* detail(moved);

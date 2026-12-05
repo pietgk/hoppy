@@ -1,7 +1,26 @@
 import { fileURLToPath } from "node:url";
-import { AckIntakesResult, IntakeList } from "@hoppy/shared";
-import { Config, Context, Duration, Effect, Exit, Layer, Option, Ref, Schema, Scope } from "effect";
-import { McpClient, McpProtocol } from "effect/ai";
+import {
+  AckIntakesResult,
+  IntakeList,
+  ProcessWritebacksResult,
+  RequestWritebackResult,
+  type WritebackState,
+} from "@hoppy/shared";
+import {
+  Cause,
+  Config,
+  Context,
+  Duration,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Ref,
+  Schema,
+  Scope,
+  Semaphore,
+} from "effect";
+import { McpClient, McpClientError, McpProtocol } from "effect/ai";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
@@ -17,7 +36,9 @@ export class IntakeClientError extends Schema.TaggedError<IntakeClientError>()(
  */
 export const NewIntake = Schema.Struct({
   id: Schema.String,
+  dedupeKey: Schema.String,
   sourceType: Schema.String,
+  firstSeenAt: Schema.String,
   title: Schema.String,
   summary: Schema.String,
 });
@@ -29,12 +50,21 @@ export const pullLimit = 100;
 /** Longest one call to Hoppy intake may take before core closes the connection to it. */
 export const callTimeout = Duration.seconds(30);
 
+/** What core needs of one canonical intake to ask for a write-back on it. */
+const IntakeOrigin = Schema.Struct({ sourceId: Schema.String, externalId: Schema.String });
+
 export class IntakeClient extends Context.Service<
   IntakeClient,
   {
     /** Undelivered canonical intakes, oldest first, with display fields filled in. */
     readonly listNew: () => Effect.Effect<ReadonlyArray<NewIntake>, IntakeClientError>;
     readonly ack: (ids: ReadonlyArray<string>) => Effect.Effect<void, IntakeClientError>;
+    /** Asks Hoppy intake to mark the origin of one canonical intake handled. Repeats are safe. */
+    readonly requestMarkHandled: (intakeRef: string) => Effect.Effect<string, IntakeClientError>;
+    /** Has Hoppy intake apply the pending requests among `ids`, and reports each one's status. */
+    readonly processWritebacks: (
+      ids: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<WritebackState>, IntakeClientError>;
   }
 >()("@hoppy/core/IntakeClient") {}
 
@@ -62,9 +92,39 @@ interface Connection {
 }
 
 /**
+ * The reasons after which the transport cannot be used again, or a call still running on it
+ * cannot be trusted. A reply over the frame limit is one: the client latches it, so every later
+ * call would fail until the child is replaced.
+ */
+const brokenTransport = new Set([
+  "TransportError",
+  "ClosedError",
+  "TimeoutError",
+  "HttpError",
+  "LimitError",
+]);
+
+/**
+ * Only a broken or silent transport closes the connection. A tool's own error, a JSON-RPC error
+ * answering one call, a missing tool or a reply that fails its schema leave a healthy child, so
+ * they must not abort the other worker.
+ */
+export const transportFailed = (error: unknown): boolean => {
+  if (Cause.isTimeoutError(error)) return true;
+  if (!McpClientError.isMcpClientError(error)) return false;
+  const reason = error.reason;
+  // A JSON-RPC error carries a code and answers one request. One without a code is a framing
+  // failure, such as a line that is not JSON, after which the stream cannot be trusted.
+  if (reason._tag === "ProtocolError") return reason.code === undefined;
+  return brokenTransport.has(reason._tag);
+};
+
+/**
  * Starts Hoppy intake as a child process on the first call, and again after a failure.
- * Any failure or timeout closes the transport so a call still running on the child cannot
- * answer a later pull.
+ * A transport failure or timeout closes the transport so a call still running on the child
+ * cannot answer a later pull; a call-local error does not, so it cannot abort the other
+ * worker's call. Starting and closing share one lock, so a replacement never starts before
+ * the child it replaces has finished closing.
  */
 export const IntakeClientLive = Layer.effect(
   IntakeClient,
@@ -72,6 +132,8 @@ export const IntakeClientLive = Layer.effect(
     const entry = yield* IntakeEntryConfig;
     const spawner = yield* ChildProcessSpawner;
     const connection = yield* Ref.make(Option.none<Connection>());
+    /** Pull and write-back share this client, so two first calls must not both start a child. */
+    const opening = yield* Semaphore.make(1);
 
     const transport = McpClient.layerStdio({
       name: "hoppy-core",
@@ -81,33 +143,41 @@ export const IntakeClientLive = Layer.effect(
       command: ChildProcess.make(process.execPath, ["--no-warnings", entry]),
     }).pipe(Layer.provide(Layer.succeed(ChildProcessSpawner, spawner)));
 
-    const connect = Effect.gen(function* () {
-      const existing = yield* Ref.get(connection);
-      if (Option.isSome(existing)) return existing.value;
-      const scope = yield* Scope.make();
-      const built = yield* Layer.buildWithScope(transport, scope).pipe(
-        Effect.tapError(() => Scope.close(scope, Exit.void)),
-      );
-      const opened = { scope, mcp: Context.get(built, McpClient.McpClient) };
-      yield* Ref.set(connection, Option.some(opened));
-      return opened;
-    });
+    const connect = opening.withPermits(1)(
+      Effect.gen(function* () {
+        const existing = yield* Ref.get(connection);
+        if (Option.isSome(existing)) return existing.value;
+        const scope = yield* Scope.make();
+        const built = yield* Layer.buildWithScope(transport, scope).pipe(
+          Effect.tapError(() => Scope.close(scope, Exit.void)),
+        );
+        const opened = { scope, mcp: Context.get(built, McpClient.McpClient) };
+        yield* Ref.set(connection, Option.some(opened));
+        return opened;
+      }),
+    );
 
-    const disconnect = Effect.gen(function* () {
-      const existing = yield* Ref.getAndSet(connection, Option.none());
-      if (Option.isSome(existing)) {
-        yield* Scope.close(existing.value.scope, Exit.void);
-      }
-    });
+    /** Closes `which` only while it is still the open connection, never a newer one. */
+    const disconnect = (which: Connection | undefined) =>
+      opening.withPermits(1)(
+        Effect.gen(function* () {
+          const closing = yield* Ref.modify(connection, (current) =>
+            Option.isSome(current) && (which === undefined || current.value === which)
+              ? ([current, Option.none<Connection>()] as const)
+              : ([Option.none<Connection>(), current] as const),
+          );
+          if (Option.isSome(closing)) yield* Scope.close(closing.value.scope, Exit.void);
+        }),
+      );
 
     const call = <A, E, R>(use: (mcp: McpClient.McpClient) => Effect.Effect<A, E, R>) =>
       Effect.gen(function* () {
-        const { mcp } = yield* connect;
-        return yield* use(mcp).pipe(Effect.timeout(callTimeout));
-      }).pipe(
-        Effect.tapError(() => disconnect),
-        Effect.mapError((error) => new IntakeClientError({ message: describe(error) })),
-      );
+        const opened = yield* connect;
+        return yield* use(opened.mcp).pipe(
+          Effect.timeout(callTimeout),
+          Effect.tapError((error) => (transportFailed(error) ? disconnect(opened) : Effect.void)),
+        );
+      }).pipe(Effect.mapError((error) => new IntakeClientError({ message: describe(error) })));
 
     const tool = (mcp: McpClient.McpClient, name: string) =>
       Effect.gen(function* () {
@@ -141,8 +211,37 @@ export const IntakeClientLive = Layer.effect(
         }),
       );
 
-    yield* Effect.addFinalizer(() => disconnect);
+    const requestMarkHandled = (intakeRef: string) =>
+      call((mcp) =>
+        Effect.gen(function* () {
+          const origin = yield* mcp.callTool({
+            tool: yield* tool(mcp, "get_intake"),
+            schema: IntakeOrigin,
+            arguments: { id: intakeRef },
+          });
+          const requested = yield* mcp.callTool({
+            tool: yield* tool(mcp, "request_writeback"),
+            schema: RequestWritebackResult,
+            arguments: { ...origin, action: "mark-handled" },
+          });
+          return requested.id;
+        }),
+      );
 
-    return { listNew: () => listNew, ack };
+    const processWritebacks = (ids: ReadonlyArray<string>) =>
+      call((mcp) =>
+        Effect.gen(function* () {
+          const processed = yield* mcp.callTool({
+            tool: yield* tool(mcp, "process_writebacks"),
+            schema: ProcessWritebacksResult,
+            arguments: { ids: [...ids] },
+          });
+          return processed.writebacks;
+        }),
+      );
+
+    yield* Effect.addFinalizer(() => disconnect(undefined));
+
+    return { listNew: () => listNew, ack, requestMarkHandled, processWritebacks };
   }),
 );

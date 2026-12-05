@@ -21,7 +21,7 @@ Hoppy core owns `core.db`. Hoppy intake owns `intake.db`. There are no cross-dat
 - `fetch_cursor`: source_id, cursor, last_fetched_at, last_error
 - `raw_intake`: id (surrogate), source_id, external_id, payload (JSON), fetched_at, fetched_cursor, canonical_id (null until canonicalized). `UNIQUE (source_id, external_id)`
 - `canonical_intake`: id, dedupe_key, first_seen_at, delivered_at (null until acknowledged)
-- `writeback_queue`: id, source_id, external_id, action, status
+- `writeback_queue`: id, source_id, external_id, action, status, attempts, last_error, updated_at (unique on source, message and action), plus `writeback_attempt` for each attempt's outcome. Amended by [ADR 0010](0010-gmail-label-write-back.md).
 
 ## Why
 

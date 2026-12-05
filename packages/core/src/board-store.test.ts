@@ -10,6 +10,8 @@ const layer = CoreTest.pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fr
 
 const example = {
   id: "gmail_examplemessage1",
+  dedupeKey: "gmail\u001fexamplemessage1",
+  firstSeenAt: "2024-01-01T00:00:00.000Z",
   kind: "gmail",
   title: "Application received — Example Co",
   summary: "Thanks for applying to Example Co",
@@ -64,26 +66,38 @@ const placeIn = (cardId: string, column: string) =>
     }
   });
 
-it.effect("an accepted intake is one item, one card in New and one received event", () =>
-  Effect.gen(function* () {
-    const store = yield* BoardStore;
-    assert.equal(yield* store.acceptIntake(example), "accepted");
-    const board = yield* store.listBoard();
-    assert.equal(board.cards.length, 1);
-    const card = board.cards[0];
-    assert.ok(card);
-    assert.equal(card.columnId, NEW);
-    assert.equal(card.title, example.title);
+it.effect(
+  "an accepted intake is one item, one card in New and its fetched, deduped and received events",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* BoardStore;
+      assert.equal(yield* store.acceptIntake(example), "accepted");
+      const board = yield* store.listBoard();
+      assert.equal(board.cards.length, 1);
+      const card = board.cards[0];
+      assert.ok(card);
+      assert.equal(card.columnId, NEW);
+      assert.equal(card.title, example.title);
 
-    const detail = yield* store.getCard(card.id);
-    assert.equal(detail.intakeItem?.intakeRef, example.id);
-    assert.equal(detail.intakeItem?.intakeStatus, "new");
-    assert.equal(detail.intakeItem?.summary, example.summary);
-    assert.equal(detail.events.length, 1);
-    assert.equal(detail.events[0]?.type, "received");
-    assert.equal(detail.events[0]?.actor, "hoppy-core");
-    assert.deepStrictEqual(JSON.parse(detail.events[0]?.payload ?? ""), { intakeRef: example.id });
-  }).pipe(Effect.provide(layer)),
+      const detail = yield* store.getCard(card.id);
+      assert.equal(detail.intakeItem?.intakeRef, example.id);
+      assert.equal(detail.intakeItem?.intakeStatus, "new");
+      assert.equal(detail.intakeItem?.summary, example.summary);
+      assert.deepStrictEqual(
+        detail.events.map((event) => [event.type, event.actor]),
+        [
+          ["fetched", "hoppy-intake"],
+          ["deduped", "hoppy-intake"],
+          ["received", "hoppy-core"],
+        ],
+      );
+      assert.deepStrictEqual(JSON.parse(detail.events[1]?.payload ?? ""), {
+        dedupeKey: example.dedupeKey,
+      });
+      assert.deepStrictEqual(JSON.parse(detail.events[2]?.payload ?? ""), {
+        intakeRef: example.id,
+      });
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect("a redelivery after the card moved changes no row and no timestamp", () =>
@@ -99,7 +113,7 @@ it.effect("a redelivery after the card moved changes no row and no timestamp", (
     assert.deepStrictEqual(yield* store.getCard(cardId), before.card);
     assert.deepStrictEqual(
       before.card.events.map((event) => event.type),
-      ["received", "column_changed"],
+      ["fetched", "deduped", "received", "column_changed", "writeback_due"],
     );
   }).pipe(Effect.provide(layer)),
 );
@@ -118,7 +132,7 @@ it.effect("a write failure keeps nothing of the intake", () =>
 
     yield* sql`DROP TRIGGER fail_event`;
     assert.equal(yield* store.acceptIntake(example), "accepted");
-    assert.deepStrictEqual(yield* tableCounts, { items: 1, cards: 1, events: 1 });
+    assert.deepStrictEqual(yield* tableCounts, { items: 1, cards: 1, events: 3 });
   }).pipe(Effect.provide(layer)),
 );
 
@@ -140,9 +154,16 @@ for (const [from, to, allowed] of matrix) {
         const detail = yield* store.getCard(cardId);
         assert.equal(detail.card.columnId, to);
         assert.equal(detail.intakeItem?.intakeStatus, statusForColumn(columnName(to)));
-        assert.equal(detail.events.length, before.events.length + 1);
-        const event = detail.events.at(-1);
-        assert.equal(event?.type, "column_changed");
+        const added = detail.events.slice(before.events.length);
+        assert.deepStrictEqual(
+          added.map((entry) => entry.type),
+          to === HANDLED ? ["column_changed", "writeback_due"] : ["column_changed"],
+        );
+        const event = added[0];
+        if (to === HANDLED) {
+          // What is owed is this move, so the intent names the move event itself.
+          assert.deepStrictEqual(JSON.parse(added[1]?.payload ?? ""), { moveEventId: event?.id });
+        }
         assert.equal(event?.actor, "the user");
         assert.deepStrictEqual(JSON.parse(event?.payload ?? ""), {
           intakeItemId: before.card.intakeItemId,
@@ -223,10 +244,14 @@ it.effect.prop(
         if (detail.card.columnId !== columnId && outcome._tag === "Success") return false;
         const expected = statusForColumn(columnName(detail.card.columnId));
         if (detail.intakeItem?.intakeStatus !== expected) return false;
-        if (detail.events.length !== 1 + accepted) return false;
+        const moves = detail.events.filter((event) => event.type === "column_changed");
+        const due = detail.events.filter((event) => event.type === "writeback_due");
+        if (moves.length !== accepted) return false;
+        if (due.length !== moves.filter((m) => JSON.parse(m.payload).toStatus === "handled").length)
+          return false;
         if (outcome._tag === "Success" && columnId === detail.card.columnId) {
           // An accepted move always changes the column.
-          const last = detail.events.at(-1);
+          const last = moves.at(-1);
           const payload = JSON.parse(last?.payload ?? "{}");
           if (payload.fromColumnId === payload.toColumnId) return false;
         }
