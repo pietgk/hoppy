@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "@effect/vitest";
-import { ConfigProvider, Effect, Layer } from "effect";
+import { writebackBatchSize } from "@hoppy/shared";
+import { ConfigProvider, Effect, Fiber, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import {
@@ -8,7 +9,7 @@ import {
   type ScriptedMailbox,
   scriptedGmail,
 } from "../../../tests/gmail-http-script.ts";
-import { IntakeHandler, writebackAttemptLimit } from "./handler.ts";
+import { IntakeHandler, writebackAttemptLimit, writebackAttemptTimeout } from "./handler.ts";
 import { IntakeTest } from "./runtime.ts";
 
 /** Issue 6: Gmail label write-back, through the handler and a scripted Gmail. */
@@ -62,12 +63,21 @@ it.effect(
       const handler = yield* IntakeHandler;
       const { id } = yield* requested;
       const first = yield* handler.processWritebacks([id]);
-      assert.deepStrictEqual(first.writebacks, [
-        { id, status: "done", attempts: 1, lastError: null },
-      ]);
+      assert.deepStrictEqual(
+        first.writebacks.map(({ status, attempts, lastError }) => [status, attempts, lastError]),
+        [["done", 1, null]],
+      );
+      assert.deepStrictEqual(
+        first.writebacks[0]?.outcomes.map(({ attempt, error }) => [attempt, error]),
+        [[1, null]],
+      );
       assert.deepStrictEqual(mailbox.createdLabels, ["Hoppy/Handled"]);
       assert.deepStrictEqual(mailbox.labeled, [
-        { messageId: "examplemessage1", labelIds: ["Label_H"] },
+        {
+          messageId: "examplemessage1",
+          labelIds: ["Label_H"],
+          authorization: "Bearer example-access-token",
+        },
       ]);
       yield* handler.processWritebacks([id]);
       assert.equal(mailbox.labeled.length, 1);
@@ -96,16 +106,25 @@ it.effect(
       const queuedAt = (yield* queueRows)[0]?.updatedAt;
       yield* TestClock.adjust("1 minute");
       const failed = yield* handler.processWritebacks([id]);
-      assert.deepStrictEqual(failed.writebacks, [
-        { id, status: "pending", attempts: 1, lastError: "Gmail credentials were rejected" },
-      ]);
+      assert.deepStrictEqual(
+        failed.writebacks.map(({ status, attempts, lastError }) => [status, attempts, lastError]),
+        [["pending", 1, "Gmail credentials were rejected"]],
+      );
       const row = (yield* queueRows)[0];
       assert.notEqual(row?.updatedAt, queuedAt);
       assert.deepStrictEqual(mailbox.labeled, []);
       const retried = yield* handler.processWritebacks([id]);
-      assert.deepStrictEqual(retried.writebacks, [
-        { id, status: "done", attempts: 2, lastError: null },
-      ]);
+      assert.deepStrictEqual(
+        retried.writebacks.map(({ status, attempts, lastError }) => [status, attempts, lastError]),
+        [["done", 2, null]],
+      );
+      assert.deepStrictEqual(
+        retried.writebacks[0]?.outcomes.map(({ attempt, error }) => [attempt, error]),
+        [
+          [1, "Gmail credentials were rejected"],
+          [2, null],
+        ],
+      );
       assert.equal(mailbox.labeled.length, 1);
       assert.equal((yield* handler.listNewIntakes()).intakes.length, 1);
     }).pipe(Effect.provide(layer(mailbox)));
@@ -137,3 +156,65 @@ it.effect("ids that are not in the queue are left out of the answer", () =>
     assert.deepStrictEqual(answer.writebacks, []);
   }).pipe(Effect.provide(layer(newMailbox()))),
 );
+
+it.effect("an attempt whose reply is lost is still reported with every later attempt", () => {
+  const mailbox = newMailbox(2);
+  return Effect.gen(function* () {
+    const handler = yield* IntakeHandler;
+    const { id } = yield* requested;
+    yield* handler.processWritebacks([id]);
+    const answer = (yield* handler.processWritebacks([id])).writebacks[0];
+    assert.deepStrictEqual(
+      answer?.outcomes.map(({ attempt, error }) => [attempt, error]),
+      [
+        [1, "Gmail credentials were rejected"],
+        [2, "Gmail credentials were rejected"],
+      ],
+    );
+    const stored = yield* (yield* SqlClient.SqlClient)`SELECT COUNT(*) AS n FROM writeback_attempt`;
+    assert.equal(stored[0]?.n, 2);
+  }).pipe(Effect.provide(layer(mailbox)));
+});
+
+it.effect("a call applies at most one batch of pending requests and leaves the rest pending", () =>
+  Effect.gen(function* () {
+    const handler = yield* IntakeHandler;
+    const sql = yield* SqlClient.SqlClient;
+    const first = yield* requested;
+    const extra = writebackBatchSize + 2;
+    const ids = [first.id];
+    for (let index = 0; index < extra; index += 1) {
+      const external = `backlogmessage${index}`;
+      yield* sql`INSERT INTO raw_intake (id, source_id, external_id, payload, fetched_at, fetched_cursor) VALUES (${`raw_${index}`}, 'src_gmail', ${external}, '{}', '2024-01-01T00:00:00.000Z', 'none')`;
+      ids.push(
+        (yield* handler.requestWriteback({
+          sourceId: "src_gmail",
+          externalId: external,
+          action: "mark-handled",
+        })).id,
+      );
+    }
+    const answer = (yield* handler.processWritebacks(ids)).writebacks;
+    assert.equal(answer.length, ids.length);
+    assert.equal(answer.filter((state) => state.status === "done").length, writebackBatchSize);
+    assert.equal(
+      answer.filter((state) => state.status === "pending" && state.attempts === 0).length,
+      ids.length - writebackBatchSize,
+    );
+  }).pipe(Effect.provide(layer(newMailbox()))),
+);
+
+it.effect("a Gmail call that never answers fails the attempt after the timeout", () => {
+  const mailbox = { ...newMailbox(), modifyHangs: true };
+  return Effect.gen(function* () {
+    const handler = yield* IntakeHandler;
+    const { id } = yield* requested;
+    const fiber = yield* Effect.forkChild(handler.processWritebacks([id]));
+    yield* TestClock.adjust(writebackAttemptTimeout);
+    const state = (yield* Fiber.join(fiber)).writebacks[0];
+    assert.deepStrictEqual(
+      [state?.status, state?.attempts, state?.lastError],
+      ["pending", 1, "Write-back attempt timed out"],
+    );
+  }).pipe(Effect.provide(layer(mailbox)));
+});

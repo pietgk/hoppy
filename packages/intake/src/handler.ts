@@ -6,8 +6,9 @@ import {
   type UnknownWritebackTarget,
   type WritebackState,
   type WritebackStatus,
+  writebackBatchSize,
 } from "@hoppy/shared";
-import { Context, DateTime, Effect, Layer, Schema, Semaphore } from "effect";
+import { Context, DateTime, Duration, Effect, Layer, Schema, Semaphore } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { CanonicalIntakeRepo } from "./canonical-intake-repo.ts";
 import { IntakeSources } from "./intake-source.ts";
@@ -21,6 +22,13 @@ type Writeback = { sourceId: string; externalId: string; action: "mark-handled" 
 
 /** Failed attempts after which a write-back stops being retried and stays `failed`. */
 export const writebackAttemptLimit = 5;
+
+/**
+ * Longest one write-back attempt may take. Hoppy core closes its connection after 30 seconds,
+ * and `writebackBatchSize` attempts must finish inside that. Gmail's own retries sit within it.
+ */
+export const writebackAttemptTimeout = Duration.seconds(8);
+const timedOutMessage = "Write-back attempt timed out";
 const SourceTypeRow = Schema.Struct({ type: IntakeSourceType });
 const SourceIdRequest = Schema.Struct({ sourceId: Schema.String });
 export class IntakeHandler extends Context.Service<
@@ -42,8 +50,8 @@ export class IntakeHandler extends Context.Service<
       IntakeReadError | UnknownWritebackTarget
     >;
     /**
-     * Applies each pending request among `ids` at its source, once, and reports where every
-     * known id stands. A source failure is recorded on the row and is not an error of this call.
+     * Applies the first few pending requests among `ids` at their source, once each, and reports
+     * where every known id stands; the rest wait for the next call. A source failure is recorded on the row and is not an error of this call.
      */
     readonly processWritebacks: (
       ids: ReadonlyArray<string>,
@@ -73,17 +81,21 @@ export const IntakeHandlerLive = Layer.effect(
       execute: (r) => sql`SELECT type FROM intake_source WHERE id = ${r.sourceId}`,
     });
     const gate = yield* Semaphore.make(1);
-    const state = (row: {
-      id: string;
-      status: WritebackStatus;
-      attempts: number;
-      lastError: string | null;
-    }): WritebackState => ({
-      id: row.id,
-      status: row.status,
-      attempts: row.attempts,
-      lastError: row.lastError,
-    });
+    const states = (ids: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        const attempts = yield* repo.attempts(ids);
+        return (yield* repo.writebacks(ids)).map(
+          (row): WritebackState => ({
+            id: row.id,
+            status: row.status,
+            attempts: row.attempts,
+            lastError: row.lastError,
+            outcomes: attempts
+              .filter((attempt) => attempt.writebackId === row.id)
+              .map(({ attempt, error, at }) => ({ attempt, error, at })),
+          }),
+        );
+      });
     const processOne = (row: {
       id: string;
       sourceId: string;
@@ -98,7 +110,10 @@ export const IntakeHandlerLive = Layer.effect(
             ? yield* Effect.succeed("Intake source is not registered" as string | null)
             : yield* sources.get(type).pipe(
                 Effect.flatMap((source) => source.applyWriteback(row.externalId, row.action)),
-                Effect.as(null as string | null),
+                Effect.timeoutOption(writebackAttemptTimeout),
+                Effect.map((done) =>
+                  done._tag === "Some" ? null : (timedOutMessage as string | null),
+                ),
                 Effect.catchTags({
                   IntakeSourceError: (error) => Effect.succeed(error.message as string | null),
                   UnknownIntakeSource: () =>
@@ -112,10 +127,11 @@ export const IntakeHandlerLive = Layer.effect(
       gate.withPermits(1)(
         Effect.gen(function* () {
           const unique = [...new Set(ids)];
-          for (const row of yield* repo.writebacks(unique)) {
-            if (row.status === "pending") yield* processOne(row);
-          }
-          return { writebacks: (yield* repo.writebacks(unique)).map(state) };
+          const pending = (yield* repo.writebacks(unique))
+            .filter((row) => row.status === "pending")
+            .slice(0, writebackBatchSize);
+          for (const row of pending) yield* processOne(row);
+          return { writebacks: yield* states(unique) };
         }),
       );
     const project = (row: {

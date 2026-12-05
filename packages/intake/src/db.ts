@@ -94,8 +94,9 @@ const migration0002RawIntakeIdentity = Effect.gen(function* () {
 }).pipe(Effect.asVoid);
 
 /**
- * Write-back bookkeeping: attempts, the last failure and when the row last changed, and one
- * row per source, message and action so a repeated request cannot queue twice.
+ * Write-back bookkeeping: attempts, the last failure and when the row last changed, one row
+ * per attempt so no outcome is overwritten, and one row per source, message and action so a
+ * repeated request cannot queue twice.
  * Rows that already repeat keep the oldest and drop the rest, because the label is applied
  * once either way. `updated_at` of a row that predates the column is its migration time.
  */
@@ -116,6 +117,15 @@ const migration0003WritebackProgress = Effect.gen(function* () {
   yield* sql`
     CREATE UNIQUE INDEX writeback_queue_request
     ON writeback_queue (source_id, external_id, action)
+  `;
+  yield* sql`
+    CREATE TABLE writeback_attempt (
+      writeback_id TEXT NOT NULL,
+      attempt INTEGER NOT NULL,
+      error TEXT,
+      at TEXT NOT NULL,
+      PRIMARY KEY (writeback_id, attempt)
+    )
   `;
 }).pipe(Effect.asVoid);
 

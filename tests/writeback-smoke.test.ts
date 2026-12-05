@@ -90,7 +90,14 @@ it.live(
           return readFileSync(writeLog, "utf8")
             .split("\n")
             .filter(Boolean)
-            .map((line) => JSON.parse(line) as { path: string; body: unknown });
+            .map(
+              (line) =>
+                JSON.parse(line) as {
+                  path: string;
+                  body: unknown;
+                  authorization: string | undefined;
+                },
+            );
         } catch {
           return [];
         }
@@ -127,8 +134,11 @@ it.live(
         assert.deepStrictEqual(
           detail.events.map((event) => [event.type, event.actor]),
           [
+            ["fetched", "hoppy-intake"],
+            ["deduped", "hoppy-intake"],
             ["received", "hoppy-core"],
             ["column_changed", "the user"],
+            ["writeback_due", "hoppy-core"],
             ["writeback_requested", "hoppy-core"],
             ["writeback_labeled", "hoppy-intake"],
           ],
@@ -139,6 +149,10 @@ it.live(
       }).pipe(Effect.provide(stdioClient(coreEntry, env)), Effect.scoped);
 
       const writes = gmailWrites();
+      assert.deepStrictEqual(
+        writes.map((write) => write.authorization),
+        ["Bearer example-access-token", "Bearer example-access-token"],
+      );
       assert.deepStrictEqual(
         writes.map((write) => [write.path.split("/").slice(-2).join("/"), write.body]),
         [

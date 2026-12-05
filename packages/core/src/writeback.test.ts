@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "@effect/vitest";
-import type { WritebackState } from "@hoppy/shared";
+import { type WritebackState, writebackBatchSize } from "@hoppy/shared";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { BoardStore } from "./board-store.ts";
@@ -18,7 +18,7 @@ const makeIntake = () => {
   const processed: Array<ReadonlyArray<string>> = [];
   const script = {
     requestFailures: 0,
-    states: [] as Array<ReadonlyArray<WritebackState>>,
+    respond: (_ids: ReadonlyArray<string>): ReadonlyArray<WritebackState> => [],
   };
   const client = IntakeClient.of({
     listNew: () => Effect.succeed([]),
@@ -35,7 +35,7 @@ const makeIntake = () => {
     processWritebacks: (ids) =>
       Effect.sync(() => {
         processed.push(ids);
-        return script.states.shift() ?? [];
+        return script.respond(ids);
       }),
   });
   return { client, requests, processed, script };
@@ -54,21 +54,31 @@ const withRunner = <A, E>(
     ),
   );
 
-const example = {
-  id: "gmail_examplemessage1",
+const intakeNamed = (name: string) => ({
+  id: `gmail_${name}`,
+  dedupeKey: `gmail\u001f${name}`,
+  firstSeenAt: "2024-01-01T00:00:00.000Z",
   kind: "gmail",
   title: "Application received — Example Co",
   summary: "Thanks for applying to Example Co",
-};
+});
+const example = intakeNamed("examplemessage1");
+const writebackOf = (intakeId: string) => `wb_${intakeId}`;
 
-const acceptAndMove = (columnId: string) =>
+const accept = (intake: typeof example) =>
   Effect.gen(function* () {
     const store = yield* BoardStore;
-    yield* store.acceptIntake(example);
-    const card = (yield* store.listBoard()).cards[0];
-    assert.ok(card);
-    yield* store.moveCard({ cardId: card.id, columnId, actor: "the user" });
-    return card.id;
+    yield* store.acceptIntake(intake);
+    const board = yield* store.listBoard();
+    const detail = yield* Effect.forEach(board.cards, (card) => store.getCard(card.id));
+    const found = detail.find((candidate) => candidate.intakeItem?.intakeRef === intake.id);
+    assert.ok(found);
+    return found.card.id;
+  });
+
+const moveTo = (cardId: string, columnId: string) =>
+  Effect.gen(function* () {
+    yield* (yield* BoardStore).moveCard({ cardId, columnId, actor: "the user" });
   });
 
 const log = (cardId: string) =>
@@ -77,43 +87,107 @@ const log = (cardId: string) =>
     return detail.events.map((event) => [event.type, event.actor] as const);
   });
 
-it.effect("a card in Handled gets one write-back request and a labeled event", () => {
+const types = (cardId: string) => Effect.map(log(cardId), (events) => events.map(([type]) => type));
+
+const failure = (attempt: number, error: string) => ({
+  attempt,
+  error,
+  at: `2024-01-01T00:0${attempt}:00.000Z`,
+});
+const success = (attempt: number) => ({
+  attempt,
+  error: null,
+  at: `2024-01-01T00:0${attempt}:00.000Z`,
+});
+
+it.effect("a card moved to Handled has every step in the log and one labeled event", () => {
   const intake = makeIntake();
   return withRunner(
     intake,
     Effect.gen(function* () {
       const runner = yield* WritebackRunner;
-      const cardId = yield* acceptAndMove("col_handled");
-      intake.script.states.push([
-        { id: `wb_${example.id}`, status: "done", attempts: 1, lastError: null },
-      ]);
+      const cardId = yield* accept(example);
+      yield* moveTo(cardId, "col_handled");
+      intake.script.respond = (ids) =>
+        ids.map((id) => ({
+          id,
+          status: "done",
+          attempts: 1,
+          lastError: null,
+          outcomes: [success(1)],
+        }));
       yield* runner.runNow();
       assert.deepStrictEqual(yield* log(cardId), [
+        ["fetched", "hoppy-intake"],
+        ["deduped", "hoppy-intake"],
         ["received", "hoppy-core"],
         ["column_changed", "the user"],
+        ["writeback_due", "hoppy-core"],
         ["writeback_requested", "hoppy-core"],
         ["writeback_labeled", "hoppy-intake"],
       ]);
+      const detail = yield* (yield* BoardStore).getCard(cardId);
+      assert.deepStrictEqual(JSON.parse(detail.events[0]?.payload ?? "{}"), {
+        sourceType: "gmail",
+        firstSeenAt: example.firstSeenAt,
+      });
+      assert.deepStrictEqual(JSON.parse(detail.events[1]?.payload ?? "{}"), {
+        dedupeKey: example.dedupeKey,
+      });
       yield* runner.runNow();
       assert.deepStrictEqual(intake.requests, [example.id]);
-      assert.deepStrictEqual(intake.processed, [[`wb_${example.id}`]]);
+      assert.deepStrictEqual(intake.processed, [[writebackOf(example.id)]]);
     }),
   );
 });
 
-it.effect("a card that is not in Handled asks intake for nothing", () => {
+it.effect("a card that is not moved to Handled asks intake for nothing", () => {
   const intake = makeIntake();
   return withRunner(
     intake,
     Effect.gen(function* () {
-      const cardId = yield* acceptAndMove("col_needs_you");
+      const cardId = yield* accept(example);
+      yield* moveTo(cardId, "col_needs_you");
       yield* (yield* WritebackRunner).runNow();
       assert.deepStrictEqual(intake.requests, []);
       assert.deepStrictEqual(intake.processed, []);
-      assert.deepStrictEqual(
-        (yield* log(cardId)).map(([type]) => type),
-        ["received", "column_changed"],
-      );
+      assert.deepStrictEqual(yield* types(cardId), [
+        "fetched",
+        "deduped",
+        "received",
+        "column_changed",
+      ]);
+    }),
+  );
+});
+
+it.effect("a card reopened before its request is made still gets the label asked for", () => {
+  const intake = makeIntake();
+  return withRunner(
+    intake,
+    Effect.gen(function* () {
+      const cardId = yield* accept(example);
+      yield* moveTo(cardId, "col_handled");
+      yield* moveTo(cardId, "col_needs_you");
+      yield* (yield* WritebackRunner).runNow();
+      assert.deepStrictEqual(intake.requests, [example.id]);
+      assert.equal((yield* types(cardId)).includes("writeback_requested"), true);
+    }),
+  );
+});
+
+it.effect("a card that was handled before write-back existed is left alone", () => {
+  const intake = makeIntake();
+  return withRunner(
+    intake,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const cardId = yield* accept(example);
+      yield* sql`UPDATE intake_item SET intake_status = 'handled'`;
+      yield* sql`UPDATE board_card SET column_id = 'col_handled'`;
+      yield* (yield* WritebackRunner).runNow();
+      assert.deepStrictEqual(intake.requests, []);
+      assert.equal((yield* types(cardId)).includes("writeback_requested"), false);
     }),
   );
 });
@@ -124,69 +198,83 @@ it.effect("an intake that is down leaves the request for the next run, once", ()
     intake,
     Effect.gen(function* () {
       const runner = yield* WritebackRunner;
-      const cardId = yield* acceptAndMove("col_handled");
+      const cardId = yield* accept(example);
+      yield* moveTo(cardId, "col_handled");
       intake.script.requestFailures = 1;
       yield* runner.runNow();
-      assert.deepStrictEqual(
-        (yield* log(cardId)).map(([type]) => type),
-        ["received", "column_changed"],
-      );
+      assert.equal((yield* types(cardId)).includes("writeback_requested"), false);
       yield* runner.runNow();
-      assert.deepStrictEqual(
-        (yield* log(cardId)).map(([type]) => type),
-        ["received", "column_changed", "writeback_requested"],
+      yield* runner.runNow();
+      assert.equal(
+        (yield* types(cardId)).filter((type) => type === "writeback_requested").length,
+        1,
       );
       assert.deepStrictEqual(intake.requests, [example.id, example.id]);
     }),
   );
 });
 
-it.effect("a failed attempt is logged once, kept open, and ends in a labeled event", () => {
+it.effect("a lost reply loses no attempt: every outcome intake reports is logged once", () => {
   const intake = makeIntake();
   return withRunner(
     intake,
     Effect.gen(function* () {
       const runner = yield* WritebackRunner;
-      const sql = yield* SqlClient.SqlClient;
-      const cardId = yield* acceptAndMove("col_handled");
-      const id = `wb_${example.id}`;
-      const failed: WritebackState = {
-        id,
-        status: "pending",
-        attempts: 1,
-        lastError: "Gmail credentials were rejected",
-      };
-      intake.script.states.push(
-        [failed],
-        [failed],
-        [{ ...failed, status: "done", lastError: null, attempts: 2 }],
-      );
-      yield* runner.runNow();
-      yield* runner.runNow();
-      const before = yield* sql`SELECT id FROM intake_event ORDER BY rowid`;
-      yield* runner.runNow();
-      assert.deepStrictEqual(
-        (yield* log(cardId)).map(([type]) => type),
+      const cardId = yield* accept(example);
+      yield* moveTo(cardId, "col_handled");
+      const id = writebackOf(example.id);
+      const first = failure(1, "Gmail credentials were rejected");
+      const second = failure(2, "Gmail request failed (500)");
+      const replies: Array<ReadonlyArray<WritebackState>> = [
+        // The pass that made attempt 1 lost its reply; the next run reports both attempts.
         [
-          "received",
-          "column_changed",
-          "writeback_requested",
-          "writeback_failed",
-          "writeback_labeled",
+          {
+            id,
+            status: "pending",
+            attempts: 2,
+            lastError: second.error,
+            outcomes: [first, second],
+          },
         ],
-      );
+        [
+          {
+            id,
+            status: "pending",
+            attempts: 2,
+            lastError: second.error,
+            outcomes: [first, second],
+          },
+        ],
+        [
+          {
+            id,
+            status: "done",
+            attempts: 3,
+            lastError: null,
+            outcomes: [first, second, success(3)],
+          },
+        ],
+      ];
+      intake.script.respond = () => replies.shift() ?? [];
+      yield* runner.runNow();
+      yield* runner.runNow();
+      yield* runner.runNow();
       const detail = yield* (yield* BoardStore).getCard(cardId);
-      const failure = detail.events.find((event) => event.type === "writeback_failed");
-      assert.deepStrictEqual(JSON.parse(failure?.payload ?? "{}"), {
-        writebackId: id,
-        action: "mark-handled",
-        attempts: 1,
-        error: "Gmail credentials were rejected",
-        final: false,
-      });
+      const attempts = detail.events
+        .filter((event) => ["writeback_failed", "writeback_labeled"].includes(event.type))
+        .map((event) => ({ type: event.type, ...JSON.parse(event.payload) }));
       assert.deepStrictEqual(
-        before.map((row) => row.id),
-        detail.events.slice(0, 4).map((event) => event.id),
+        attempts.map((entry) => [
+          entry.type,
+          entry.attempts,
+          entry.error ?? null,
+          entry.final ?? null,
+        ]),
+        [
+          ["writeback_failed", 1, "Gmail credentials were rejected", false],
+          ["writeback_failed", 2, "Gmail request failed (500)", false],
+          ["writeback_labeled", 3, null, null],
+        ],
       );
     }),
   );
@@ -198,26 +286,51 @@ it.effect("a failure that intake gives up on is final and is not processed again
     intake,
     Effect.gen(function* () {
       const runner = yield* WritebackRunner;
-      const cardId = yield* acceptAndMove("col_handled");
-      intake.script.states.push([
+      const cardId = yield* accept(example);
+      yield* moveTo(cardId, "col_handled");
+      const id = writebackOf(example.id);
+      intake.script.respond = () => [
         {
-          id: `wb_${example.id}`,
+          id,
           status: "failed",
           attempts: 5,
-          lastError: "Gmail request failed",
+          lastError: "Gmail request failed (500)",
+          outcomes: [failure(5, "Gmail request failed (500)")],
         },
-      ]);
+      ];
       yield* runner.runNow();
       yield* runner.runNow();
       assert.equal(intake.processed.length, 1);
-      const detail = yield* (yield* BoardStore).getCard(cardId);
-      const failure = detail.events.at(-1);
-      assert.equal(failure?.type, "writeback_failed");
-      assert.equal(JSON.parse(failure?.payload ?? "{}").final, true);
-      assert.equal(
-        (yield* (yield* BoardStore).getCard(cardId)).intakeItem?.intakeStatus,
-        "handled",
+      const last = (yield* (yield* BoardStore).getCard(cardId)).events.at(-1);
+      assert.equal(last?.type, "writeback_failed");
+      assert.equal(JSON.parse(last?.payload ?? "{}").final, true);
+    }),
+  );
+});
+
+it.effect("a large backlog is processed in calls of at most one batch", () => {
+  const intake = makeIntake();
+  const names = Array.from({ length: writebackBatchSize * 2 + 1 }, (_, index) => `backlog${index}`);
+  return withRunner(
+    intake,
+    Effect.gen(function* () {
+      for (const name of names) {
+        yield* moveTo(yield* accept(intakeNamed(name)), "col_handled");
+      }
+      intake.script.respond = (ids) =>
+        ids.map((id) => ({
+          id,
+          status: "done",
+          attempts: 1,
+          lastError: null,
+          outcomes: [success(1)],
+        }));
+      yield* (yield* WritebackRunner).runNow();
+      assert.deepStrictEqual(
+        intake.processed.map((ids) => ids.length),
+        [writebackBatchSize, writebackBatchSize, 1],
       );
+      assert.equal(intake.processed.flat().length, names.length);
     }),
   );
 });

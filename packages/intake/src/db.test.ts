@@ -152,6 +152,7 @@ it.layer(memoryDb)((it) => {
           "fetch_cursor",
           "intake_source",
           "raw_intake",
+          "writeback_attempt",
           "writeback_queue",
         ],
       );

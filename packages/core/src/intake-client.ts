@@ -7,7 +7,19 @@ import {
   type WritebackState,
   type WritebackStatus,
 } from "@hoppy/shared";
-import { Config, Context, Duration, Effect, Exit, Layer, Option, Ref, Schema, Scope } from "effect";
+import {
+  Config,
+  Context,
+  Duration,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Ref,
+  Schema,
+  Scope,
+  Semaphore,
+} from "effect";
 import { McpClient, McpProtocol } from "effect/ai";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
@@ -24,7 +36,9 @@ export class IntakeClientError extends Schema.TaggedError<IntakeClientError>()(
  */
 export const NewIntake = Schema.Struct({
   id: Schema.String,
+  dedupeKey: Schema.String,
   sourceType: Schema.String,
+  firstSeenAt: Schema.String,
   title: Schema.String,
   summary: Schema.String,
 });
@@ -96,6 +110,8 @@ export const IntakeClientLive = Layer.effect(
     const entry = yield* IntakeEntryConfig;
     const spawner = yield* ChildProcessSpawner;
     const connection = yield* Ref.make(Option.none<Connection>());
+    /** Pull and write-back share this client, so two first calls must not both start a child. */
+    const opening = yield* Semaphore.make(1);
 
     const transport = McpClient.layerStdio({
       name: "hoppy-core",
@@ -105,33 +121,39 @@ export const IntakeClientLive = Layer.effect(
       command: ChildProcess.make(process.execPath, ["--no-warnings", entry]),
     }).pipe(Layer.provide(Layer.succeed(ChildProcessSpawner, spawner)));
 
-    const connect = Effect.gen(function* () {
-      const existing = yield* Ref.get(connection);
-      if (Option.isSome(existing)) return existing.value;
-      const scope = yield* Scope.make();
-      const built = yield* Layer.buildWithScope(transport, scope).pipe(
-        Effect.tapError(() => Scope.close(scope, Exit.void)),
-      );
-      const opened = { scope, mcp: Context.get(built, McpClient.McpClient) };
-      yield* Ref.set(connection, Option.some(opened));
-      return opened;
-    });
+    const connect = opening.withPermits(1)(
+      Effect.gen(function* () {
+        const existing = yield* Ref.get(connection);
+        if (Option.isSome(existing)) return existing.value;
+        const scope = yield* Scope.make();
+        const built = yield* Layer.buildWithScope(transport, scope).pipe(
+          Effect.tapError(() => Scope.close(scope, Exit.void)),
+        );
+        const opened = { scope, mcp: Context.get(built, McpClient.McpClient) };
+        yield* Ref.set(connection, Option.some(opened));
+        return opened;
+      }),
+    );
 
-    const disconnect = Effect.gen(function* () {
-      const existing = yield* Ref.getAndSet(connection, Option.none());
-      if (Option.isSome(existing)) {
-        yield* Scope.close(existing.value.scope, Exit.void);
-      }
-    });
+    /** Closes `which` only while it is still the open connection, never a newer one. */
+    const disconnect = (which: Connection | undefined) =>
+      Effect.gen(function* () {
+        const closing = yield* Ref.modify(connection, (current) =>
+          Option.isSome(current) && (which === undefined || current.value === which)
+            ? ([current, Option.none<Connection>()] as const)
+            : ([Option.none<Connection>(), current] as const),
+        );
+        if (Option.isSome(closing)) yield* Scope.close(closing.value.scope, Exit.void);
+      });
 
     const call = <A, E, R>(use: (mcp: McpClient.McpClient) => Effect.Effect<A, E, R>) =>
       Effect.gen(function* () {
-        const { mcp } = yield* connect;
-        return yield* use(mcp).pipe(Effect.timeout(callTimeout));
-      }).pipe(
-        Effect.tapError(() => disconnect),
-        Effect.mapError((error) => new IntakeClientError({ message: describe(error) })),
-      );
+        const opened = yield* connect;
+        return yield* use(opened.mcp).pipe(
+          Effect.timeout(callTimeout),
+          Effect.tapError(() => disconnect(opened)),
+        );
+      }).pipe(Effect.mapError((error) => new IntakeClientError({ message: describe(error) })));
 
     const tool = (mcp: McpClient.McpClient, name: string) =>
       Effect.gen(function* () {
@@ -194,7 +216,7 @@ export const IntakeClientLive = Layer.effect(
         }),
       );
 
-    yield* Effect.addFinalizer(() => disconnect);
+    yield* Effect.addFinalizer(() => disconnect(undefined));
 
     return { listNew: () => listNew, ack, requestMarkHandled, processWritebacks };
   }),

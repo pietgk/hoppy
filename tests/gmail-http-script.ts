@@ -70,16 +70,28 @@ const messageResponse = (id: string) => {
  */
 export interface ScriptedMailbox {
   readonly createdLabels: Array<string>;
-  readonly labeled: Array<{ readonly messageId: string; readonly labelIds: ReadonlyArray<string> }>;
+  readonly labeled: Array<{
+    readonly messageId: string;
+    readonly labelIds: ReadonlyArray<string>;
+    /** The Authorization header the request carried, so a call without a token is visible. */
+    readonly authorization: string | undefined;
+  }>;
   modifyRefusals: number;
+  /** When true, a label request never answers, as a stalled connection would. */
+  modifyHangs: boolean;
   /** Called for every write request, so a child process can report to its parent. */
-  readonly onWrite?: (entry: { readonly path: string; readonly body: unknown }) => void;
+  readonly onWrite?: (entry: {
+    readonly path: string;
+    readonly body: unknown;
+    readonly authorization: string | undefined;
+  }) => void;
 }
 
 export const newMailbox = (modifyRefusals = 0): ScriptedMailbox => ({
   createdLabels: [],
   labeled: [],
   modifyRefusals,
+  modifyHangs: false,
 });
 
 const handledLabelId = "Label_H";
@@ -111,10 +123,17 @@ export const scriptedGmail = (
       }
       if (request.method === "POST" && url.pathname.endsWith("/labels")) {
         const body: unknown = JSON.parse(requestText(request.body));
-        mailbox.onWrite?.({ path: url.pathname, body });
+        mailbox.onWrite?.({
+          path: url.pathname,
+          body,
+          authorization: request.headers.authorization,
+        });
         const name = (body as { name: string }).name;
         mailbox.createdLabels.push(name);
         return Effect.succeed(jsonResponse(request, 200, { id: handledLabelId, name }));
+      }
+      if (request.method === "POST" && url.pathname.endsWith("/modify") && mailbox.modifyHangs) {
+        return Effect.never;
       }
       if (request.method === "POST" && url.pathname.endsWith("/modify")) {
         const body = JSON.parse(requestText(request.body)) as { addLabelIds: Array<string> };
@@ -126,9 +145,17 @@ export const scriptedGmail = (
             }),
           );
         }
-        mailbox.onWrite?.({ path: url.pathname, body });
+        mailbox.onWrite?.({
+          path: url.pathname,
+          body,
+          authorization: request.headers.authorization,
+        });
         const messageId = url.pathname.split("/").at(-2) ?? "";
-        mailbox.labeled.push({ messageId, labelIds: body.addLabelIds });
+        mailbox.labeled.push({
+          messageId,
+          labelIds: body.addLabelIds,
+          authorization: request.headers.authorization,
+        });
         return Effect.succeed(
           jsonResponse(request, 200, { id: messageId, labelIds: ["Label_1", ...body.addLabelIds] }),
         );

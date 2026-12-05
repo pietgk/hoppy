@@ -10,6 +10,9 @@ import { AckIntakesResult, CanonicalIntake, IntakeList } from "@hoppy/shared";
 import { Effect, Layer, Schema } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 
+const spawnLog = process.env.FAKE_INTAKE_SPAWN_LOG;
+if (spawnLog !== undefined) appendFileSync(spawnLog, "started\n");
+
 const example = {
   id: "gmail_examplemessage1",
   sourceType: "gmail" as const,

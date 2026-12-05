@@ -1,3 +1,4 @@
+import { type WritebackState, writebackBatchSize } from "@hoppy/shared";
 import {
   Context,
   DateTime,
@@ -11,18 +12,15 @@ import {
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { receivedActor } from "./board-store.ts";
+import { fetchedActor, receivedActor } from "./board-store.ts";
 import { IntakeClient } from "./intake-client.ts";
 
 /** Fixed interval between timer runs. It retries failed write-backs and finds missed requests. */
 export const writebackInterval = Duration.seconds(60);
 
-/** Actor of the events for what Hoppy intake did at the origin. */
-export const intakeActor = "hoppy-intake";
-
 const Empty = Schema.Struct({});
-const IdRequest = Schema.Struct({ id: Schema.String });
-const HandledRow = Schema.Struct({
+const DueRow = Schema.Struct({
+  dueEventId: Schema.String,
   itemId: Schema.String,
   cardId: Schema.NullOr(Schema.String),
   intakeRef: Schema.String,
@@ -32,8 +30,6 @@ const OpenRow = Schema.Struct({
   itemId: Schema.String,
   cardId: Schema.NullOr(Schema.String),
 });
-const CountRow = Schema.Struct({ count: Schema.Int });
-const FailureKey = Schema.Struct({ writebackId: Schema.String, attempts: Schema.Int });
 
 export class WritebackRunner extends Context.Service<
   WritebackRunner,
@@ -46,13 +42,16 @@ export class WritebackRunner extends Context.Service<
 >()("@hoppy/core/WritebackRunner") {}
 
 /**
- * Carries the Handled column back to the origin. The routing log in `intake_event` is the
- * only record of how far each item got, so a restart, a lost reply or an intake that was down
- * leaves work the next run finds again; nothing else holds a queue in core (ADR 0001).
+ * Carries each move to Handled back to the origin. A move writes a `writeback_due` event in
+ * the same transaction as the move, so what is owed is the move that happened, not wherever
+ * the card is when this runs: a card reopened before its request still gets labeled, and a
+ * card that was handled before write-back existed has no such event and is left alone.
+ * The log is the only record core keeps of how far each move got, so a restart, a lost reply
+ * or an intake that was down leaves work the next run finds again (ADR 0001).
  *
- * A pass first asks for a write-back for every handled item that has none, then has Hoppy
- * intake apply every request that is not finished and logs what came back.
- * Moving an item out of Handled does not undo the label, and moving it back asks nothing new.
+ * A pass requests a write-back for each due move without one, then has Hoppy intake apply the
+ * requests that are not finished, a few per call, and logs every attempt that came back.
+ * Moving a card out of Handled does not undo the label.
  */
 export const WritebackRunnerLive = Layer.effect(
   WritebackRunner,
@@ -63,22 +62,24 @@ export const WritebackRunnerLive = Layer.effect(
     const scope = yield* Scope.Scope;
     const gate = yield* Semaphore.make(1);
 
-    const unrequested = SqlSchema.findAll({
+    const due = SqlSchema.findAll({
       Request: Empty,
-      Result: HandledRow,
+      Result: DueRow,
       execute: () => sql`
         SELECT
-          intake_item.id AS itemId,
-          (SELECT id FROM board_card WHERE intake_item_id = intake_item.id LIMIT 1) AS cardId,
+          due.id AS dueEventId,
+          due.intake_item_id AS itemId,
+          due.card_id AS cardId,
           intake_item.intake_ref AS intakeRef
-        FROM intake_item
-        WHERE intake_item.intake_status = 'handled'
+        FROM intake_event AS due
+        JOIN intake_item ON intake_item.id = due.intake_item_id
+        WHERE due.type = 'writeback_due'
           AND NOT EXISTS (
-            SELECT 1 FROM intake_event
-            WHERE intake_event.intake_item_id = intake_item.id
-              AND intake_event.type = 'writeback_requested'
+            SELECT 1 FROM intake_event AS requested
+            WHERE requested.type = 'writeback_requested'
+              AND json_extract(requested.payload, '$.dueEventId') = due.id
           )
-        ORDER BY intake_item.updated_at, intake_item.rowid
+        ORDER BY due.rowid
       `,
     });
     /** A request is open until a `writeback_labeled` event, or a final `writeback_failed`, names it. */
@@ -94,32 +95,24 @@ export const WritebackRunnerLive = Layer.effect(
         WHERE requested.type = 'writeback_requested'
           AND NOT EXISTS (
             SELECT 1 FROM intake_event AS ended
-            WHERE ended.intake_item_id = requested.intake_item_id
-              AND json_extract(ended.payload, '$.writebackId')
+            WHERE json_extract(ended.payload, '$.writebackId')
                 = json_extract(requested.payload, '$.writebackId')
               AND (
                 ended.type = 'writeback_labeled'
                 OR (ended.type = 'writeback_failed' AND json_extract(ended.payload, '$.final') = 1)
               )
           )
-        ORDER BY requested.rowid
+        GROUP BY json_extract(requested.payload, '$.writebackId')
+        ORDER BY MIN(requested.rowid)
       `,
     });
-    const failureLogged = SqlSchema.findAll({
-      Request: FailureKey,
-      Result: CountRow,
-      execute: (request) => sql`
-        SELECT COUNT(*) AS count FROM intake_event
-        WHERE type = 'writeback_failed'
-          AND json_extract(payload, '$.writebackId') = ${request.writebackId}
-          AND json_extract(payload, '$.attempts') = ${request.attempts}
-      `,
-    });
-    const itemExists = SqlSchema.findAll({
-      Request: IdRequest,
-      Result: IdRequest,
-      execute: (request) => sql`SELECT id FROM intake_item WHERE id = ${request.id}`,
-    });
+    const loggedAttempt = (writebackId: string, attempt: number) =>
+      sql`
+        SELECT 1 AS found FROM intake_event
+        WHERE type IN ('writeback_failed', 'writeback_labeled')
+          AND json_extract(payload, '$.writebackId') = ${writebackId}
+          AND json_extract(payload, '$.attempts') = ${attempt}
+      `.pipe(Effect.map((rows) => rows.length > 0));
 
     const append = (
       itemId: string,
@@ -137,17 +130,41 @@ export const WritebackRunnerLive = Layer.effect(
         `;
       });
 
-    const requestOne = (row: typeof HandledRow.Type) =>
+    const requestOne = (row: typeof DueRow.Type) =>
       Effect.gen(function* () {
         const requested = yield* client.requestMarkHandled(row.intakeRef);
         yield* append(row.itemId, row.cardId, "writeback_requested", receivedActor, {
           writebackId: requested.id,
+          dueEventId: row.dueEventId,
           action: "mark-handled",
         });
       });
 
+    /** Logs each attempt intake reports that the log lacks, so a lost reply loses none. */
+    const logAttempts = (row: typeof OpenRow.Type, state: WritebackState) =>
+      Effect.gen(function* () {
+        for (const outcome of state.outcomes) {
+          if (yield* loggedAttempt(state.id, outcome.attempt)) continue;
+          const common = {
+            writebackId: state.id,
+            action: "mark-handled",
+            attempts: outcome.attempt,
+            at: outcome.at,
+          };
+          if (outcome.error === null) {
+            yield* append(row.itemId, row.cardId, "writeback_labeled", fetchedActor, common);
+          } else {
+            yield* append(row.itemId, row.cardId, "writeback_failed", fetchedActor, {
+              ...common,
+              error: outcome.error,
+              final: state.status === "failed" && outcome.attempt === state.attempts,
+            });
+          }
+        }
+      });
+
     const pass = Effect.gen(function* () {
-      for (const row of yield* unrequested({})) {
+      for (const row of yield* due({})) {
         yield* requestOne(row).pipe(
           Effect.catchTag("IntakeClientError", (error) =>
             Effect.logError(`Write-back request for ${row.itemId} failed: ${error.message}`),
@@ -155,30 +172,12 @@ export const WritebackRunnerLive = Layer.effect(
         );
       }
       const pending = yield* open({});
-      if (pending.length === 0) return;
-      const states = yield* client.processWritebacks(pending.map((row) => row.writebackId));
-      for (const state of states) {
-        const row = pending.find((candidate) => candidate.writebackId === state.id);
-        if (row === undefined || (yield* itemExists({ id: row.itemId })).length === 0) continue;
-        if (state.status === "done") {
-          yield* append(row.itemId, row.cardId, "writeback_labeled", intakeActor, {
-            writebackId: state.id,
-            action: "mark-handled",
-            attempts: state.attempts,
-          });
-        } else if (
-          state.lastError !== null &&
-          state.attempts > 0 &&
-          (yield* failureLogged({ writebackId: state.id, attempts: state.attempts }))[0]?.count ===
-            0
-        ) {
-          yield* append(row.itemId, row.cardId, "writeback_failed", intakeActor, {
-            writebackId: state.id,
-            action: "mark-handled",
-            attempts: state.attempts,
-            error: state.lastError,
-            final: state.status === "failed",
-          });
+      for (let from = 0; from < pending.length; from += writebackBatchSize) {
+        const batch = pending.slice(from, from + writebackBatchSize);
+        const states = yield* client.processWritebacks(batch.map((row) => row.writebackId));
+        for (const row of batch) {
+          const state = states.find((candidate) => candidate.id === row.writebackId);
+          if (state !== undefined) yield* logAttempts(row, state);
         }
       }
     }).pipe(

@@ -17,7 +17,7 @@ const env = {
 const writeLog = process.env.SCRIPTED_GMAIL_WRITE_LOG;
 const mailbox = {
   ...newMailbox(),
-  onWrite: (entry: { path: string; body: unknown }) => {
+  onWrite: (entry: { path: string; body: unknown; authorization: string | undefined }) => {
     if (writeLog !== undefined) appendFileSync(writeLog, `${JSON.stringify(entry)}\n`);
   },
 };

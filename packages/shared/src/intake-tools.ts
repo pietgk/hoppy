@@ -44,11 +44,22 @@ export const RequestWritebackResult = Schema.Struct({
 export const ProcessWritebacksRequest = Schema.Struct({
   ids: Schema.Array(Schema.String).check(Schema.isMaxLength(100)),
 });
+/** How many pending requests one `process_writebacks` call applies, so a call stays short. */
+export const writebackBatchSize = 3;
+/** The result of one attempt. `error` is null when the attempt labeled the message. */
+export const WritebackOutcome = Schema.Struct({
+  attempt: Schema.Int,
+  error: Schema.NullOr(Schema.String),
+  at: Schema.String,
+});
+export type WritebackOutcome = typeof WritebackOutcome.Type;
 export const WritebackState = Schema.Struct({
   id: Schema.String,
   status: WritebackStatus,
   attempts: Schema.Int,
   lastError: Schema.NullOr(Schema.String),
+  /** Every attempt so far, oldest first, so a reply that was lost loses no outcome. */
+  outcomes: Schema.Array(WritebackOutcome),
 });
 export type WritebackState = typeof WritebackState.Type;
 export const ProcessWritebacksResult = Schema.Struct({ writebacks: Schema.Array(WritebackState) });
