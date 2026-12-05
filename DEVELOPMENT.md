@@ -41,13 +41,24 @@ Hoppy core reads only `HOPPY_CORE_DB_PATH`. Hoppy intake reads `HOPPY_INTAKE_DB_
 
 ## Infinitary integration
 
-Infinitary is Hoppy's UI ([ADR 0009](docs/decisions/0009-infinitary-as-hoppy-ui.md)). Add Hoppy core in Infinitary as an MCP integration whose command is the built server, with file-backed databases so the board survives restarts. Use absolute paths on your machine:
+Infinitary is Hoppy's UI ([ADR 0009](docs/decisions/0009-infinitary-as-hoppy-ui.md)). Add Hoppy core in Infinitary as an MCP integration whose command is the built server, with file-backed databases so the board survives restarts. Infinitary starts the program from your home folder, so every path in the line is absolute. Build, then print the line for this checkout instead of typing the paths:
 
-```text
-HOPPY_CORE_DB_PATH=/absolute/path/local/core.db HOPPY_INTAKE_DB_PATH=/absolute/path/local/intake.db node --no-warnings /absolute/path/packages/core/dist/main.js
+```bash
+pnpm exec tsc -b
+pnpm --silent infinitary:line
 ```
 
-Build first with `pnpm exec tsc -b`, and create the `local` folder. Infinitary turns the `NAME=value` words into hidden secrets, so put the Gmail variables in the same way and never in a committed file. Core starts Hoppy intake itself and passes it that environment; set `HOPPY_INTAKE_ENTRY` only to override the intake `main.js`.
+It prints one line to paste into Infinitary. It uses this checkout's paths and its `local` folder for the databases, and creates that folder. On a Mac with the checkout in `~/hoppy` the line is:
+
+```text
+HOPPY_CORE_DB_PATH=/Users/you/hoppy/local/core.db HOPPY_INTAKE_DB_PATH=/Users/you/hoppy/local/intake.db node --no-warnings /Users/you/hoppy/packages/core/dist/main.js
+```
+
+To keep the databases in another folder, name it: `pnpm --silent infinitary:line ~/hoppy-data`. The script prints nothing until the build exists, and it quotes a path that has a space. If you type the line yourself, check each path with `ls`: macOS home folders are under `/Users`, and a line that names `/User/you/...` stops with `MODULE_NOT_FOUND` because Node cannot find `main.js`.
+
+Infinitary turns the `NAME=value` words into hidden secrets, so put the Gmail variables in the same way, before `node`, and never in a committed file: `GMAIL_CLIENT_ID=<client id> GMAIL_CLIENT_SECRET=<client secret> GMAIL_REFRESH_TOKEN=<refresh token>`. Core starts Hoppy intake itself and passes it that environment; set `HOPPY_INTAKE_ENTRY` only to override the intake `main.js`.
+
+When Hoppy core or Hoppy intake stops while starting, its last stderr line names the server and the reason, which Infinitary shows after "The program stopped before it answered". A database path in a folder that does not exist ends with `Hoppy core stopped: Failed to open database: unable to open database file`. Stdout carries only MCP messages.
 
 Infinitary runs a tool marked read-only without asking and asks before any other. `list_board` and `get_card` are read-only; `move_card` is a change and asks. Infinitary stops the program after 5 idle minutes, and the next call starts it again on the same database files.
 
