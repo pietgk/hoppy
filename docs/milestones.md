@@ -4,7 +4,7 @@
 
 The smallest end-to-end slice:
 
-one Gmail label (for example `Hoppy/In`) → Hoppy intake (fetch cursor, dedupe by message id) → Hoppy core (intake item + board card in "New") → Effect UI three-column board (New, Needs-you, Handled) → moving a card (UI or MCP `move_card`) persists across restart → moving to Handled sets Gmail label `Hoppy/Handled` via the write-back queue → every step in `intake_event`.
+one Gmail label (for example `Hoppy/In`) → Hoppy intake (fetch cursor, dedupe by message id) → Hoppy core (intake item + board card in "New") → the board in Infinitary (New, Needs-you, Handled; [ADR 0009](decisions/0009-infinitary-as-hoppy-ui.md)) → moving a card (MCP `move_card`) persists across restart → moving to Handled sets Gmail label `Hoppy/Handled` via the write-back queue → every step in `intake_event`.
 
 MCP tools for v1: intake `list_new_intakes`, `get_intake`, `request_writeback`, `ack_intakes`; core `list_board`, `move_card`, `get_card`. Hoppy core pulls undelivered canonical intakes and acknowledges them ([ADR 0006](decisions/0006-intake-to-core-handoff.md)).
 

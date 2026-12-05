@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart LR
-    UI["Effect UI (MVU)\nHoppy board MAIN · Digest · Pipeline flow\nHuman-in-the-loop"]
+    UI["Infinitary panel and cards (ADR 0009)\nEffect UI board for development\nHuman-in-the-loop"]
     CORE["Hoppy core (MCP server)\nlogic · state · cards · columns · intake status\ncore.db (SQLite)"]
     INTAKE["Hoppy intake (MCP server)\nIntakeSource interface\nGmail labels · LinkedIn · job sites · Tabby · new source\nintake.db (SQLite)"]
     BOTS["Duty bots (MCP clients)\napplylin · Research bot · Calendar bot · Future duty bot"]
