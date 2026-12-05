@@ -10,8 +10,8 @@ const neutralTitle = "(No subject)";
 const accepted = (intake: NewIntake) => ({
   id: intake.id,
   kind: intake.sourceType,
-  title: (intake.subject ?? "").trim() === "" ? neutralTitle : (intake.subject ?? ""),
-  summary: intake.snippet ?? "",
+  title: (intake.title ?? "").trim() === "" ? neutralTitle : (intake.title ?? ""),
+  summary: intake.summary ?? "",
 });
 
 export class IntakePull extends Context.Service<

@@ -1,39 +1,38 @@
-import { IntakeSourceType as IntakeSourceTypeSchema } from "@hoppy/shared";
+import {
+  type CanonicalIntake,
+  IntakeReadError,
+  IntakeSourceType,
+  type UnknownIntake,
+  type UnknownWritebackTarget,
+} from "@hoppy/shared";
 import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { type CanonicalIntake, dedupeIntakes, type RawIntake } from "./dedupe.ts";
+import { CanonicalIntakeRepo } from "./canonical-intake-repo.ts";
 import { IntakeSources } from "./intake-source.ts";
 
-export class IntakeReadError extends Schema.TaggedError<IntakeReadError>()("IntakeReadError", {
-  message: Schema.String,
-}) {}
-
-const SourceRow = Schema.Struct({
-  id: Schema.String,
-  type: IntakeSourceTypeSchema,
-});
-
-const CursorRow = Schema.Struct({
-  cursor: Schema.NullOr(Schema.String),
-});
-
+const SourceRow = Schema.Struct({ id: Schema.String, type: IntakeSourceType });
+const CursorRow = Schema.Struct({ cursor: Schema.NullOr(Schema.String) });
 const Empty = Schema.Struct({});
+const SourceRequest = Schema.Struct({ sourceId: Schema.String });
 
-const SourceRequest = Schema.Struct({
-  sourceId: Schema.String,
-});
-
-const readMessage = (message: string, fallback: string): string => {
-  const trimmed = message.trim();
-  return trimmed === "" ? fallback : trimmed;
-};
-
+type Writeback = { sourceId: string; externalId: string; action: "mark-handled" };
 export class IntakeHandler extends Context.Service<
   IntakeHandler,
   {
-    readonly listNewIntakes: () => Effect.Effect<
-      { readonly intakes: ReadonlyArray<CanonicalIntake> },
-      IntakeReadError
+    readonly listNewIntakes: (request?: {
+      readonly limit?: number | undefined;
+    }) => Effect.Effect<{ intakes: ReadonlyArray<CanonicalIntake> }, IntakeReadError>;
+    readonly getIntake: (
+      id: string,
+    ) => Effect.Effect<CanonicalIntake, IntakeReadError | UnknownIntake>;
+    readonly ackIntakes: (
+      ids: ReadonlyArray<string>,
+    ) => Effect.Effect<{ ids: ReadonlyArray<string> }, IntakeReadError | UnknownIntake>;
+    readonly requestWriteback: (
+      request: Writeback,
+    ) => Effect.Effect<
+      Writeback & { id: string; status: "pending" },
+      IntakeReadError | UnknownWritebackTarget
     >;
   }
 >()("@hoppy/intake/IntakeHandler") {}
@@ -43,6 +42,7 @@ export const IntakeHandlerLive = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const sources = yield* IntakeSources;
+    const repo = yield* CanonicalIntakeRepo;
     const enabledSources = SqlSchema.findAll({
       Request: Empty,
       Result: SourceRow,
@@ -51,40 +51,69 @@ export const IntakeHandlerLive = Layer.effect(
     const cursorFor = SqlSchema.findAll({
       Request: SourceRequest,
       Result: CursorRow,
-      execute: (request) =>
-        sql`SELECT cursor FROM fetch_cursor WHERE source_id = ${request.sourceId}`,
+      execute: (r) => sql`SELECT cursor FROM fetch_cursor WHERE source_id = ${r.sourceId}`,
     });
-    const listNewIntakes = Effect.gen(function* () {
-      const sourceRows = yield* enabledSources({});
-      const fetched: Array<RawIntake> = [];
-      for (const row of sourceRows) {
-        const cursorRows = yield* cursorFor({ sourceId: row.id });
-        const cursor = cursorRows[0]?.cursor ?? null;
-        const source = yield* sources.get(row.type);
-        const batch = yield* source.fetchNew(cursor);
-        fetched.push(...batch);
-      }
-      return { intakes: dedupeIntakes(fetched).canonical };
-    }).pipe(
-      Effect.catchTags({
-        IntakeSourceError: (error) => Effect.fail(new IntakeReadError({ message: error.message })),
-        UnknownIntakeSource: (error) =>
-          Effect.fail(new IntakeReadError({ message: `Unknown intake source: ${error.type}` })),
-        SqlError: (error) =>
-          Effect.fail(
-            new IntakeReadError({
-              message: readMessage(error.message, "Failed to list new intakes"),
-            }),
-          ),
-        SchemaError: (error) =>
-          Effect.fail(
-            new IntakeReadError({
-              message: readMessage(error.message, "Failed to list new intakes"),
-            }),
-          ),
-      }),
-    );
-
-    return { listNewIntakes: () => listNewIntakes };
+    const project = (row: {
+      id: string;
+      dedupe_key: string;
+      source_id: string;
+      type: typeof IntakeSourceType.Type;
+      external_id: string;
+      payload: string;
+      first_seen_at: string;
+      delivered_at: string | null;
+    }) =>
+      Effect.gen(function* () {
+        const source = yield* sources.get(row.type).pipe(Effect.option);
+        const fields =
+          source._tag === "Some" ? source.value.describe(row.payload) : { title: "", summary: "" };
+        return {
+          id: row.id,
+          dedupeKey: row.dedupe_key,
+          sourceId: row.source_id,
+          sourceType: row.type,
+          externalId: row.external_id,
+          ...fields,
+          firstSeenAt: row.first_seen_at,
+          deliveredAt: row.delivered_at,
+        };
+      });
+    const mapDb = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.catchTags({
+          SqlError: () => Effect.fail(new IntakeReadError({ message: "Intake storage failed" })),
+          SchemaError: () => Effect.fail(new IntakeReadError({ message: "Intake storage failed" })),
+        }),
+      );
+    return {
+      listNewIntakes: (request = {}) =>
+        Effect.gen(function* () {
+          for (const row of yield* enabledSources({})) {
+            const cursors = yield* cursorFor({ sourceId: row.id });
+            const source = yield* sources.get(row.type);
+            yield* source.fetchNew(cursors[0]?.cursor ?? null);
+          }
+          yield* repo.canonicalizeQueue;
+          return {
+            intakes: yield* Effect.forEach(
+              yield* repo.listUndelivered(request.limit ?? 100),
+              project,
+            ),
+          };
+        }).pipe(
+          Effect.catchTags({
+            IntakeSourceError: (error) =>
+              Effect.fail(new IntakeReadError({ message: error.message })),
+            UnknownIntakeSource: () =>
+              Effect.fail(new IntakeReadError({ message: "Unknown intake source" })),
+            SqlError: () => Effect.fail(new IntakeReadError({ message: "Intake storage failed" })),
+            SchemaError: () =>
+              Effect.fail(new IntakeReadError({ message: "Intake storage failed" })),
+          }),
+        ),
+      getIntake: (id) => mapDb(repo.get(id).pipe(Effect.flatMap(project))),
+      ackIntakes: (ids) => mapDb(repo.acknowledge(ids)),
+      requestWriteback: (request) => mapDb(repo.enqueueWriteback(request)),
+    };
   }),
 );

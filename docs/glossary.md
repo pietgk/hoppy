@@ -1,8 +1,10 @@
-# Glossary (v4)
+# Glossary (v5)
 
 | Term              | Meaning                                                                                                                 |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | Intake item       | A raw item arriving from an outside source.                                                                             |
+| Canonical intake  | One durable, deduplicated intake delivered from Hoppy intake to Hoppy core.                                             |
+| Write-back        | A queued request to reflect handling in an intake source.                                                               |
 | Intake source     | A pluggable origin of intake items: Gmail labels, LinkedIn, remote job sites, or Tabby open tabs.                       |
 | Intake handler    | The component that receives intake items, tracks their intake status, removes duplicates, and does the intake dispatch. |
 | Intake dispatch   | Routing an intake item to the duty bot that owns it.                                                                    |

@@ -15,22 +15,30 @@ const workspaceRoot = fileURLToPath(new URL("..", import.meta.url));
 const coreEntry = fileURLToPath(new URL("../packages/core/dist/main.js", import.meta.url));
 const fakeIntake = fileURLToPath(new URL("./fake-intake-server.ts", import.meta.url));
 
-const coreClient = (env: Record<string, string>) =>
+const stdioClient = (entry: string, env: Record<string, string>) =>
   McpClient.layerStdio({
     name: "journey",
     version: "0.0.0",
     protocol: McpProtocol.v2025_11_25,
-    command: ChildProcess.make(process.execPath, ["--no-warnings", coreEntry], {
+    command: ChildProcess.make(process.execPath, ["--no-warnings", entry], {
       cwd: workspaceRoot,
       env,
       extendEnv: true,
     }),
   }).pipe(Layer.provide(NodeServices.layer));
 
+const coreClient = (env: Record<string, string>) => stdioClient(coreEntry, env);
+
 const Event = Schema.Struct({ type: Schema.String, actor: Schema.String });
 const CardDetail = Schema.Struct({
   card: Schema.Struct({ id: Schema.String, columnId: Schema.String, title: Schema.String }),
-  intakeItem: Schema.NullOr(Schema.Struct({ intakeStatus: Schema.String, summary: Schema.String })),
+  intakeItem: Schema.NullOr(
+    Schema.Struct({
+      intakeRef: Schema.String,
+      intakeStatus: Schema.String,
+      summary: Schema.String,
+    }),
+  ),
   events: Schema.Array(Event),
 });
 
@@ -38,7 +46,7 @@ const call = <S extends Schema.Top>(name: string, schema: S, args: Record<string
   Effect.gen(function* () {
     const mcp = yield* McpClient.McpClient;
     const tool = (yield* mcp.listTools()).find((candidate) => candidate.name === name);
-    assert.ok(tool, `Hoppy core is missing ${name}`);
+    assert.ok(tool, `MCP server is missing ${name}`);
     return yield* mcp.callTool({ tool, schema, arguments: args });
   });
 
@@ -129,4 +137,87 @@ it.live(
       }).pipe(Effect.provide(coreClient(env)), Effect.scoped);
       yield* secondRun;
     }),
+);
+
+it.live("issues 3 and 4: a scripted Gmail message reaches core through both real MCP servers", () =>
+  Effect.gen(function* () {
+    const base = join(tmpdir(), `hoppy-real-journey-${randomUUID()}`);
+    const coreDb = `${base}-core.db`;
+    const intakeDb = `${base}-intake.db`;
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        for (const db of [coreDb, intakeDb])
+          for (const suffix of ["", "-wal", "-shm"]) rmSync(`${db}${suffix}`, { force: true });
+      }),
+    );
+    const env = {
+      HOPPY_CORE_DB_PATH: coreDb,
+      HOPPY_INTAKE_DB_PATH: intakeDb,
+      HOPPY_INTAKE_ENTRY: fileURLToPath(new URL("./scripted-intake-server.ts", import.meta.url)),
+    };
+    const cardId = yield* Effect.gen(function* () {
+      const board = yield* boardWithCard;
+      assert.equal(board.cards.length, 1);
+      const card = board.cards[0];
+      assert.ok(card);
+      assert.equal(card.title, "Application received — Example Co");
+      assert.equal(card.columnId, "col_new");
+      const detail = yield* call("get_card", CardDetail, { cardId: card.id });
+      assert.equal(detail.intakeItem?.summary, "Thanks for applying to Example Co");
+      assert.ok(detail.intakeItem);
+      const intakeRef = detail.intakeItem.intakeRef;
+      const delivered = call(
+        "get_intake",
+        Schema.Struct({ deliveredAt: Schema.NullOr(Schema.String) }),
+        { id: intakeRef },
+      ).pipe(
+        Effect.flatMap((intake) =>
+          intake.deliveredAt === null
+            ? Effect.fail("intake not acknowledged yet")
+            : Effect.succeed(intake.deliveredAt),
+        ),
+        Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 100 }),
+        Effect.provide(stdioClient(env.HOPPY_INTAKE_ENTRY, env)),
+        Effect.scoped,
+      );
+      const deliveredAt = yield* delivered;
+      assert.deepStrictEqual(
+        detail.events.map((event) => [event.type, event.actor]),
+        [["received", "hoppy-core"]],
+      );
+      const moved = yield* call("move_card", CardDetail, {
+        cardId: card.id,
+        columnId: "col_needs_you",
+        actor: "the user",
+      });
+      assert.equal(moved.card.columnId, "col_needs_you");
+      if (process.env.HOPPY_JOURNEY_EVIDENCE === "1") {
+        console.log(
+          JSON.stringify({
+            board: { title: card.title, columnId: card.columnId },
+            detail,
+            moved: moved.card,
+            deliveredAt,
+          }),
+        );
+      }
+      return card.id;
+    }).pipe(Effect.provide(coreClient(env)), Effect.scoped);
+    yield* Effect.gen(function* () {
+      const board = yield* call("list_board", Board, {});
+      assert.deepStrictEqual(
+        board.cards.map((card) => [card.id, card.columnId]),
+        [[cardId, "col_needs_you"]],
+      );
+      const detail = yield* call("get_card", CardDetail, { cardId });
+      assert.deepStrictEqual(
+        detail.events.map((event) => event.type),
+        ["received", "column_changed"],
+      );
+      if (process.env.HOPPY_JOURNEY_EVIDENCE === "1")
+        console.log(
+          JSON.stringify({ restartedBoard: board.cards, restartedEvents: detail.events }),
+        );
+    }).pipe(Effect.provide(coreClient(env)), Effect.scoped);
+  }),
 );

@@ -13,7 +13,20 @@ export {
   IntakeStatus,
   v1BoardColumns,
 } from "./domain.ts";
-
+export {
+  AckIntakesRequest,
+  AckIntakesResult,
+  CanonicalIntake,
+  GetIntakeRequest,
+  IntakeList,
+  IntakeReadError,
+  ListIntakesRequest,
+  RequestWritebackRequest,
+  RequestWritebackResult,
+  UnknownIntake,
+  UnknownWritebackTarget,
+  WritebackAction,
+} from "./intake-tools.ts";
 export {
   canTransition,
   columnForStatus,

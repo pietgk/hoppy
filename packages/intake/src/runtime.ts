@@ -1,6 +1,7 @@
 import { NodeHttpClient, NodeServices } from "@effect/platform-node";
 import { Layer } from "effect";
 import { SecureRandom } from "effect/crypto";
+import { CanonicalIntakeRepoLive } from "./canonical-intake-repo.ts";
 import { IntakeDbLive } from "./db.ts";
 import { GmailClientLive } from "./gmail-client.ts";
 import { IntakeHandlerLive } from "./handler.ts";
@@ -14,7 +15,10 @@ const sources = IntakeSourcesLive.pipe(
   Layer.provide(SecureRandom.layerWebCrypto),
 );
 
-const handler = IntakeHandlerLive.pipe(Layer.provide(sources));
+const handler = IntakeHandlerLive.pipe(
+  Layer.provide(sources),
+  Layer.provide(CanonicalIntakeRepoLive.pipe(Layer.provide(SecureRandom.layerWebCrypto))),
+);
 
 const stack = Layer.mergeAll(handler, sources).pipe(Layer.provideMerge(IntakeDbLive));
 

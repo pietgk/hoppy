@@ -77,6 +77,10 @@ The workbench is a page on that same dev server. `/__workbench` lists the Cases.
 | Digest tab                                 | `/__workbench/HoppyBoard/digest`       |
 | Fetch failure                              | `/__workbench/HoppyBoard/fetchFailure` |
 
+## Intake delivery
+
+Hoppy intake canonicalizes stored raw intakes and returns undelivered rows oldest first. `list_new_intakes` accepts a limit from 1 to 100 and defaults to 100. Delivery is at least once: core acknowledges committed rows with `ack_intakes`, and an unacknowledged row appears again. A Gmail fetch failure fails the list call and leaves the backlog waiting.
+
 ## Gmail intake source
 
 Hoppy intake fetches one Gmail label into `intake.db`. Copy `.env.example` to `.env` and fill the values on your machine. `.env` is gitignored. Do not commit tokens or mailbox contents.
@@ -93,4 +97,4 @@ Create the label in Gmail before the first fetch. Create an OAuth client in Goog
 
 The live client reads Gmail configuration through Effect `Config`, caches the access token in memory, lists messages for that label, and stores the mailbox history id in `fetch_cursor`. The next fetch resumes from that cursor. An expired history id lists the label again and records that on `fetch_cursor`. Quota and server errors are retried; a rejected token is not. See [ADR 0005](docs/decisions/0005-gmail-fetch-cursor.md) and [ADR 0008](docs/decisions/0008-effect-conventions.md).
 
-Tests use a scripted `HttpClient` and `ConfigProvider.fromEnvRecord`. `pnpm check` does not call Gmail and does not need these variables. CI is the same. Without the three credential variables, `list_new_intakes` fails with a typed error and writes nothing.
+Tests use a scripted `HttpClient` and `ConfigProvider.fromEnvRecord`. `pnpm check` does not call Gmail and does not need these variables. CI is the same. Without the three credential variables, `list_new_intakes` fails with a typed error, records the fetch failure, and does not advance the cursor or canonicalize the queue.

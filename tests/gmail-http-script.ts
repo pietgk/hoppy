@@ -162,6 +162,9 @@ export const scriptedGmail = (
           }),
         );
       }
+      if (url.pathname.endsWith("/history") && script === "single") {
+        return Effect.succeed(jsonResponse(request, 200, { historyId: "200", history: [] }));
+      }
       if (url.pathname.endsWith("/history")) {
         return Effect.succeed(
           jsonResponse(request, 200, {
