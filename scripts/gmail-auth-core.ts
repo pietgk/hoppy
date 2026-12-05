@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmod, readFile, writeFile } from "node:fs/promises";
+import { open as openFile, readFile, realpath, rename, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Schema } from "effect";
 
@@ -195,6 +195,69 @@ const portOf = (server: ReturnType<typeof createServer>): number => {
   return typeof address === "object" && address !== null ? address.port : 0;
 };
 
+/**
+ * Replaces the env file with `text` so the refresh token is only ever written into a file that
+ * grants no group or other access. Writing into the existing file instead would keep its old,
+ * possibly wider, mode until a later chmod, and for good if that chmod failed.
+ *
+ * A new file is made beside the target, restricted to 0600 and checked before any byte goes in,
+ * then renamed over the target, so a failure at any step leaves the old file as it was.
+ * `open` is a parameter so tests can watch or fail the file handle.
+ */
+export const writeEnvFile = async (
+  envPath: string,
+  text: string,
+  open: typeof openFile = openFile,
+): Promise<Outcome<void>> => {
+  const writeFailed = fail(
+    `Could not write GMAIL_REFRESH_TOKEN to ${envPath}. Check the folder is writable and run pnpm gmail:auth again.`,
+  );
+  let target: string;
+  try {
+    // Rename replaces a symlink itself, so resolve it to keep writing where it points.
+    target = await realpath(envPath);
+  } catch {
+    return writeFailed;
+  }
+  // `.env.*` is gitignored, so a temp file left by a crash is never committed.
+  const tempPath = `${target}.${randomBytes(6).toString("hex")}.tmp`;
+  let handle: Awaited<ReturnType<typeof openFile>>;
+  try {
+    // `wx` refuses an existing path, including a symlink planted at the temp name.
+    handle = await open(tempPath, "wx", 0o600);
+  } catch {
+    return writeFailed;
+  }
+  const discard = async () => {
+    await handle.close().catch(() => {});
+    await rm(tempPath, { force: true }).catch(() => {});
+  };
+  // Some file systems accept chmod and keep every file readable, so check the mode it got.
+  const isPrivate = await handle
+    .chmod(0o600)
+    .then(() => handle.stat())
+    .then(
+      ({ mode }) => (mode & 0o077) === 0,
+      () => false,
+    );
+  if (!isPrivate) {
+    await discard();
+    return fail(
+      `Could not make a file beside ${envPath} readable only by you, so GMAIL_REFRESH_TOKEN was not written. Keep .env on a disk with Unix file permissions and run pnpm gmail:auth again.`,
+    );
+  }
+  try {
+    await handle.writeFile(text, "utf8");
+    await handle.sync();
+    await handle.close();
+    await rename(tempPath, target);
+  } catch {
+    await discard();
+    return writeFailed;
+  }
+  return { ok: true, value: undefined };
+};
+
 export interface GmailAuthDeps {
   readonly envPath: string;
   readonly fetch: typeof fetch;
@@ -248,14 +311,8 @@ export const runGmailAuth = async (
   if (!exchanged.ok) return exchanged;
 
   const nextEnv = setEnvValue(envText, "GMAIL_REFRESH_TOKEN", exchanged.value.refreshToken);
-  try {
-    await writeFile(deps.envPath, nextEnv, { mode: 0o600 });
-    await chmod(deps.envPath, 0o600);
-  } catch {
-    return fail(
-      `Could not write GMAIL_REFRESH_TOKEN to ${deps.envPath}. Check the file is writable and run pnpm gmail:auth again.`,
-    );
-  }
+  const written = await writeEnvFile(deps.envPath, nextEnv);
+  if (!written.ok) return written;
   deps.log(`Wrote GMAIL_REFRESH_TOKEN to ${deps.envPath}. The value is not shown.`);
   return { ok: true, value: { envPath: deps.envPath } };
 };

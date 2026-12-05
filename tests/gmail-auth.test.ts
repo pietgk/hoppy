@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -10,6 +10,7 @@ import {
   parseEnvText,
   runGmailAuth,
   setEnvValue,
+  writeEnvFile,
 } from "../scripts/gmail-auth-core.ts";
 
 // Synthetic values. Not real credentials.
@@ -200,6 +201,7 @@ describe("runGmailAuth", () => {
 
   it("signs in through the loopback callback and writes the refresh token without logging it", async () => {
     await writeFile(envPath, envFixture);
+    await chmod(envPath, 0o644);
     const logged: string[] = [];
     const tokenBodies: string[] = [];
 
@@ -269,5 +271,80 @@ describe("runGmailAuth", () => {
     expect(result.ok).toBe(false);
     expect(opened).toBe(false);
     if (!result.ok) expect(result.error.message).toContain("GMAIL_CLIENT_SECRET");
+  });
+});
+
+// The refresh token must never sit in a file other local users can read, also when restricting
+// permissions fails: a follow-up to the review of the auth helper, which wrote into an existing
+// world-readable .env before its chmod.
+describe("writeEnvFile", () => {
+  let directory: string;
+  let envPath: string;
+  const nextEnv = setEnvValue(envFixture, "GMAIL_REFRESH_TOKEN", fixtureRefreshToken);
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "gmail-auth-write-test-"));
+    envPath = join(directory, ".env");
+    await writeFile(envPath, envFixture);
+    await chmod(envPath, 0o644);
+  });
+
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it("writes the token only into a file readable by its owner alone, then replaces a world-readable .env", async () => {
+    const modesAtWrite: number[] = [];
+    const watchingOpen: typeof open = async (path, flags, mode) => {
+      const handle = await open(path, flags, mode);
+      const writeFileOnDisk = handle.writeFile.bind(handle);
+      handle.writeFile = async (data, options) => {
+        modesAtWrite.push((await handle.stat()).mode & 0o777);
+        return writeFileOnDisk(data, options);
+      };
+      return handle;
+    };
+
+    const result = await writeEnvFile(envPath, nextEnv, watchingOpen);
+
+    expect(result.ok).toBe(true);
+    expect(modesAtWrite).toEqual([0o600]);
+    expect(await readFile(envPath, "utf8")).toBe(nextEnv);
+    expect((await stat(envPath)).mode & 0o777).toBe(0o600);
+    expect(await readdir(directory)).toEqual([".env"]);
+  });
+
+  const notPrivate: ReadonlyArray<{ readonly name: string; readonly open: typeof open }> = [
+    {
+      name: "the permission change fails",
+      open: async (path, flags, mode) => {
+        const handle = await open(path, flags, mode);
+        handle.chmod = async () => {
+          throw Object.assign(new Error("EPERM: operation not permitted, fchmod"), {
+            code: "EPERM",
+          });
+        };
+        return handle;
+      },
+    },
+    {
+      // A disk that accepts chmod but keeps every file readable, such as some FAT or network mounts.
+      name: "the permission change leaves the file readable by others",
+      open: async (path, flags, mode) => {
+        const handle = await open(path, flags, mode);
+        await handle.chmod(0o644);
+        handle.chmod = async () => {};
+        return handle;
+      },
+    },
+  ];
+
+  it.each(notPrivate)("writes no token and leaves .env as it was when $name", async (failing) => {
+    const result = await writeEnvFile(envPath, nextEnv, failing.open);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toContain("GMAIL_REFRESH_TOKEN was not written");
+    expect(await readFile(envPath, "utf8")).toBe(envFixture);
+    expect(await readdir(directory)).toEqual([".env"]);
   });
 });
