@@ -344,25 +344,28 @@ it.effect("the runner's lookups use the write-back indexes, not a scan of the lo
         const rows = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
         return rows.map((row) => row.detail);
       });
+    // The wording of a plan line can differ between SQLite versions; what must hold is that the
+    // searched alias goes through the named index on the named column.
+    const keyed = (lines: ReadonlyArray<string>, alias: string, index: string, column: string) =>
+      lines.some(
+        (line) =>
+          new RegExp(`SEARCH\\s+${alias}\\b`).test(line) &&
+          line.includes(index) &&
+          new RegExp(`${column}\\s*=\\s*\\?`).test(line),
+      );
     const lookups = [
-      [
-        "due",
-        yield* plan(dueQuery),
-        "SEARCH requested USING INDEX intake_event_due_request (type=? AND due_event_id=?)",
-      ],
-      [
-        "open",
-        yield* plan(openQuery),
-        "SEARCH ended USING INDEX intake_event_writeback (writeback_id=?)",
-      ],
+      ["due", yield* plan(dueQuery), "requested", "intake_event_due_request", "due_event_id"],
+      ["open", yield* plan(openQuery), "ended", "intake_event_writeback", "writeback_id"],
       [
         "attempt",
         yield* plan(loggedAttemptQuery, ["wb_example", 1]),
-        "SEARCH intake_event USING INDEX intake_event_writeback (writeback_id=? AND type=?)",
+        "intake_event",
+        "intake_event_writeback",
+        "writeback_id",
       ],
     ] as const;
-    for (const [name, lines, expected] of lookups) {
-      assert.ok(lines.includes(expected), `${name} lookup plan: ${lines.join(" | ")}`);
+    for (const [name, lines, alias, index, column] of lookups) {
+      assert.ok(keyed(lines, alias, index, column), `${name} lookup plan: ${lines.join(" | ")}`);
     }
   }).pipe(
     Effect.provide(

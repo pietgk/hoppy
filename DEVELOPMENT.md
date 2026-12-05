@@ -33,12 +33,11 @@ Each server has its own database file. Build first, then start Hoppy core; it st
 
 ```bash
 pnpm exec tsc -b && mkdir -p local
-set -a && . ./.env && set +a
 HOPPY_CORE_DB_PATH=./local/core.db HOPPY_INTAKE_DB_PATH=./local/intake.db \
-  node --no-warnings packages/core/dist/main.js
+  node --no-warnings --env-file=.env packages/core/dist/main.js
 ```
 
-Hoppy core reads only `HOPPY_CORE_DB_PATH`. Hoppy intake reads `HOPPY_INTAKE_DB_PATH` and the Gmail settings, which the child process inherits. `HOPPY_INTAKE_ENTRY` overrides the path to Hoppy intake's built `main.js`. A database path left unset means an in-memory database that is gone on restart. Stop and start core with the same `HOPPY_CORE_DB_PATH` to keep the board: a restart redelivers any intake whose acknowledgement was lost and creates no duplicate card.
+`--env-file=.env` reads the local `.env` as data, never as shell code, and needs Node 20.6 or later. Hoppy core reads only `HOPPY_CORE_DB_PATH`. Hoppy intake reads `HOPPY_INTAKE_DB_PATH` and the Gmail settings, which the child process inherits. `HOPPY_INTAKE_ENTRY` overrides the path to Hoppy intake's built `main.js`. A database path left unset means an in-memory database that is gone on restart. Stop and start core with the same `HOPPY_CORE_DB_PATH` to keep the board: a restart redelivers any intake whose acknowledgement was lost and creates no duplicate card.
 
 ## Infinitary integration
 

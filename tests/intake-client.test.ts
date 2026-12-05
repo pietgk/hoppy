@@ -7,7 +7,13 @@ import { fileURLToPath } from "node:url";
 import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { ConfigProvider, Effect, Layer } from "effect";
-import { IntakeClient, IntakeClientLive } from "../packages/core/src/intake-client.ts";
+import { McpClientError } from "effect/ai";
+import {
+  IntakeClient,
+  IntakeClientError,
+  IntakeClientLive,
+  transportFailed,
+} from "../packages/core/src/intake-client.ts";
 
 const fakeIntake = fileURLToPath(new URL("./fake-intake-server.ts", import.meta.url));
 
@@ -89,3 +95,61 @@ it.live("a missing tool leaves the connection to the other worker's call open", 
     }),
   ),
 );
+
+it.live(
+  "arguments the server rejects for one call leave the connection to the other worker's call open",
+  () =>
+    withClient((client, spawns) =>
+      Effect.gen(function* () {
+        const [failed, listed] = yield* Effect.all(
+          [Effect.result(client.ack([5 as never])), client.listNew()],
+          { concurrency: "unbounded" },
+        );
+        assert.equal(failed._tag, "Failure");
+        assert.equal(listed.length, 1);
+        assert.equal((yield* client.listNew()).length, 1);
+        assert.equal(spawns(), 1);
+      }),
+    ),
+);
+
+it.live(
+  "a reply over the frame limit closes the connection and the next call starts a new one",
+  () =>
+    withClient((client, spawns) =>
+      Effect.gen(function* () {
+        assert.equal(
+          (yield* Effect.result(client.requestMarkHandled("oversized")))._tag,
+          "Failure",
+        );
+        assert.equal((yield* client.listNew()).length, 1);
+        assert.equal(spawns(), 2);
+      }),
+    ),
+);
+
+/**
+ * Issue 6 review: the client closes its connection only for failures after which the stream or
+ * a call still running on it cannot be trusted. The cases are the reasons the client can raise.
+ */
+const reason = (made: McpClientError.McpClientError["reason"]) =>
+  new McpClientError.McpClientError({ reason: made });
+
+it("only a broken transport closes the connection", () => {
+  const closes = [
+    reason(new McpClientError.TransportError({ description: "stdout closed" })),
+    reason(new McpClientError.ClosedError({ description: "closed" })),
+    reason(new McpClientError.TimeoutError({ operation: "tools/call" })),
+    reason(new McpClientError.LimitError({ description: "MCP message exceeds maxMessageBytes" })),
+    // No code: not a reply to a request, so the stream's framing failed.
+    reason(new McpClientError.ProtocolError({ description: "Invalid MCP JSON" })),
+  ];
+  const stays = [
+    // A JSON-RPC error carries a code and answers one request.
+    reason(new McpClientError.ProtocolError({ code: -32602, description: "Invalid params" })),
+    reason(new McpClientError.ToolError({ result: { content: [], isError: true } })),
+    new IntakeClientError({ message: "Hoppy intake is missing process_writebacks" }),
+  ];
+  assert.deepStrictEqual(closes.map(transportFailed), [true, true, true, true, true]);
+  assert.deepStrictEqual(stays.map(transportFailed), [false, false, false]);
+});

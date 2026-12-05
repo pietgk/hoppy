@@ -1,6 +1,7 @@
 import { appendFileSync } from "node:fs";
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { ConfigProvider, Layer } from "effect";
+import { ConfigProvider, Effect, Layer } from "effect";
+import { IntakeHandler } from "../packages/intake/src/handler.ts";
 import { IntakeTest } from "../packages/intake/src/runtime.ts";
 import { IntakeServer } from "../packages/intake/src/server.ts";
 import { withStderrLogs } from "../packages/intake/src/stderr-logger.ts";
@@ -34,6 +35,26 @@ const intake = IntakeTest.pipe(
   Layer.provide(scriptedGmail([], [], "replay", mailbox)),
   Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))),
 );
+/** The parent reads these lines to see which write-back requests Hoppy intake received. */
+const callLog = process.env.SCRIPTED_INTAKE_CALL_LOG;
+const logged = Layer.effect(
+  IntakeHandler,
+  Effect.gen(function* () {
+    const handler = yield* IntakeHandler;
+    return IntakeHandler.of({
+      ...handler,
+      requestWriteback: (request) =>
+        Effect.sync(() => {
+          if (callLog !== undefined) appendFileSync(callLog, "request_writeback\n");
+        }).pipe(Effect.andThen(handler.requestWriteback(request))),
+    });
+  }),
+).pipe(Layer.provide(intake));
 withStderrLogs(
-  Layer.launch(IntakeServer.pipe(Layer.provide(intake), Layer.provide(NodeServices.layer))),
+  Layer.launch(
+    IntakeServer.pipe(
+      Layer.provide(Layer.mergeAll(intake, logged)),
+      Layer.provide(NodeServices.layer),
+    ),
+  ),
 ).pipe(NodeRuntime.runMain);

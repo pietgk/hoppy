@@ -59,8 +59,12 @@ const tools = Toolkit.make(ListNewIntakes, GetIntake, AckIntakes, RequestWriteba
 const handlers = tools.toLayer({
   list_new_intakes: () =>
     Effect.succeed({ intakes: intakes.filter((intake) => !acknowledged.has(intake.id)) }),
-  get_intake: ({ id }) =>
-    Effect.succeed(intakes.find((intake) => intake.id === id) ?? { ...example, id }),
+  get_intake: ({ id }) => {
+    // A reply over the client's 16 MiB frame limit, which the client cannot read past.
+    if (id === "oversized")
+      return Effect.succeed({ ...example, id, summary: "x".repeat(17 << 20) });
+    return Effect.succeed(intakes.find((intake) => intake.id === id) ?? { ...example, id });
+  },
   request_writeback: ({ sourceId, externalId }) =>
     Effect.fail(new UnknownWritebackTarget({ sourceId, externalId })),
   ack_intakes: ({ ids }) =>

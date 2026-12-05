@@ -84,7 +84,7 @@ export interface ScriptedMailbox {
   readonly modifyAttempts: Array<ModifyOutcome>;
   /** When true, a label request never answers, as a stalled connection would. */
   modifyHangs: boolean;
-  /** Called for every history request, so a parent can count fetches that report the message again. */
+  /** Called when a history response reports the message as added again, so a parent can count replays. */
   readonly onHistory?: () => void;
   /** Called for every write request, so a child process can report to its parent. */
   readonly onWrite?: (entry: {
@@ -243,12 +243,12 @@ export const scriptedGmail = (
           }),
         );
       }
-      if (url.pathname.endsWith("/history")) mailbox.onHistory?.();
       if (url.pathname.endsWith("/history") && script === "single") {
         return Effect.succeed(jsonResponse(request, 200, { historyId: "200", history: [] }));
       }
       // Every fetch after the first reports the same message as added again, as Gmail can.
       if (url.pathname.endsWith("/history") && script === "replay") {
+        mailbox.onHistory?.();
         return Effect.succeed(
           jsonResponse(request, 200, {
             historyId: "200",

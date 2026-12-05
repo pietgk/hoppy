@@ -91,22 +91,33 @@ interface Connection {
   readonly mcp: McpClient.McpClient;
 }
 
-/** The transport states in which a call still running on the child can no longer be trusted. */
+/**
+ * The reasons after which the transport cannot be used again, or a call still running on it
+ * cannot be trusted. A reply over the frame limit is one: the client latches it, so every later
+ * call would fail until the child is replaced.
+ */
 const brokenTransport = new Set([
   "TransportError",
   "ClosedError",
   "TimeoutError",
-  "ProtocolError",
   "HttpError",
+  "LimitError",
 ]);
 
 /**
- * Only a failed or silent transport closes the connection. A tool's own error, a missing tool or
- * a reply that fails its schema leave a healthy child, so they must not abort the other worker.
+ * Only a broken or silent transport closes the connection. A tool's own error, a JSON-RPC error
+ * answering one call, a missing tool or a reply that fails its schema leave a healthy child, so
+ * they must not abort the other worker.
  */
-const transportFailed = (error: unknown): boolean =>
-  Cause.isTimeoutError(error) ||
-  (McpClientError.isMcpClientError(error) && brokenTransport.has(error.reason._tag));
+export const transportFailed = (error: unknown): boolean => {
+  if (Cause.isTimeoutError(error)) return true;
+  if (!McpClientError.isMcpClientError(error)) return false;
+  const reason = error.reason;
+  // A JSON-RPC error carries a code and answers one request. One without a code is a framing
+  // failure, such as a line that is not JSON, after which the stream cannot be trusted.
+  if (reason._tag === "ProtocolError") return reason.code === undefined;
+  return brokenTransport.has(reason._tag);
+};
 
 /**
  * Starts Hoppy intake as a child process on the first call, and again after a failure.

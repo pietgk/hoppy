@@ -39,7 +39,12 @@ const CardDetail = Schema.Struct({
     Schema.Struct({ intakeRef: Schema.String, intakeStatus: Schema.String }),
   ),
   events: Schema.Array(
-    Schema.Struct({ type: Schema.String, actor: Schema.String, payload: Schema.String }),
+    Schema.Struct({
+      id: Schema.String,
+      type: Schema.String,
+      actor: Schema.String,
+      payload: Schema.String,
+    }),
   ),
 });
 const Processed = Schema.Struct({
@@ -73,12 +78,14 @@ it.live(
       const intakeDb = `${base}-intake.db`;
       const writeLog = `${base}-gmail-writes.log`;
       const readLog = `${base}-gmail-reads.log`;
+      const callLog = `${base}-intake-calls.log`;
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           for (const db of [coreDb, intakeDb])
             for (const suffix of ["", "-wal", "-shm"]) rmSync(`${db}${suffix}`, { force: true });
           rmSync(writeLog, { force: true });
           rmSync(readLog, { force: true });
+          rmSync(callLog, { force: true });
         }),
       );
       const env = {
@@ -87,6 +94,7 @@ it.live(
         HOPPY_INTAKE_ENTRY: scriptedIntake,
         SCRIPTED_GMAIL_WRITE_LOG: writeLog,
         SCRIPTED_GMAIL_READ_LOG: readLog,
+        SCRIPTED_INTAKE_CALL_LOG: callLog,
       };
       /** Fetches after the first; each one has Gmail report the same message as added again. */
       const deliveries = () => {
@@ -162,9 +170,9 @@ it.live(
           actor: "the user",
         });
         assert.equal(reopened.intakeItem?.intakeStatus, "needs-you");
-        // A pull and a write-back pass that both started after the move have ended.
-        yield* afterPulls(3);
-        assert.deepStrictEqual(gmailWrites(), []);
+        // The move is committed when move_card answers, so this trail is not racing a worker:
+        // Needs-you owes nothing. The write-back worker is not awaited; the checks after the
+        // Handled move show that nothing was owed or sent for this move.
         const waiting = yield* call("get_card", CardDetail, { cardId: card.id });
         assert.deepStrictEqual(
           waiting.events.map((event) => event.type),
@@ -198,6 +206,14 @@ it.live(
             ["writeback_labeled", "hoppy-intake"],
           ],
         );
+        // Exactly one move owes a label: the move to Handled, not the one to Needs-you.
+        const moves = detail.events.filter((event) => event.type === "column_changed");
+        const owed = detail.events.filter((event) => event.type === "writeback_due");
+        assert.equal(owed.length, 1);
+        assert.deepStrictEqual(JSON.parse(owed[0]?.payload ?? "{}"), { moveEventId: moves[1]?.id });
+        // Hoppy intake received one request, and Gmail one label create and one modify.
+        const intakeCalls = readFileSync(callLog, "utf8").split("\n").filter(Boolean);
+        assert.deepStrictEqual(intakeCalls, ["request_writeback"]);
         assert.equal(detail.intakeItem?.intakeStatus, "handled");
         const finalBoard = yield* call("list_board", Board, {});
         assert.deepStrictEqual(
