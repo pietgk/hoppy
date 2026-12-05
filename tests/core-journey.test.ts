@@ -89,8 +89,21 @@ it.live(
 
       const firstRun = Effect.gen(function* () {
         const mcp = yield* McpClient.McpClient;
-        const names = (yield* mcp.listTools()).map((tool) => tool.name).sort();
-        assert.deepStrictEqual(names, ["get_card", "list_board", "move_card"]);
+        const listed = yield* mcp.listTools();
+        assert.deepStrictEqual(listed.map((tool) => tool.name).sort(), [
+          "get_card",
+          "list_board",
+          "move_card",
+        ]);
+        // Infinitary runs read-only tools without asking and asks before the rest (ADR 0009).
+        assert.deepStrictEqual(
+          listed.map((tool) => [tool.name, tool.annotations?.readOnlyHint]).sort(),
+          [
+            ["get_card", true],
+            ["list_board", true],
+            ["move_card", false],
+          ],
+        );
 
         const board = yield* boardWithCard;
         yield* untilAcknowledged(1);

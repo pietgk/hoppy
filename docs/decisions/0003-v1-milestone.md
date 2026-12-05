@@ -2,6 +2,8 @@
 
 Status: accepted
 
+Amended by [ADR 0009](0009-infinitary-as-hoppy-ui.md): the v1 UI step is the board in Infinitary, not an Effect UI browser page.
+
 ## Decision
 
 v1 is the smallest end-to-end slice, and it is the initial target for this repository:

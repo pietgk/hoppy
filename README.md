@@ -6,18 +6,18 @@ Hoppy is one intake inbox. Intake items arrive from pluggable intake sources. Th
 
 FirstMate is a separate developer-lane bot and is not part of Hoppy.
 
-This repository is the public skeleton: two MCP servers, shared glossary types, an Effect UI board, and the checks around them. The [v1 milestone](docs/milestones.md) is the initial target. The Gmail intake source fetches the label `Hoppy/In` into `intake.db`. The rest of the slice is not implemented yet.
+This repository is the public skeleton: two MCP servers, shared glossary types, an Effect UI board, and the checks around them. The [v1 milestone](docs/milestones.md) is the initial target. The Gmail intake source fetches the label `Hoppy/In` into `intake.db`, and Hoppy core pulls those intakes onto the board in New. `move_card` moves a card and logs it. Label write-back is not implemented yet. The board's home is Infinitary, as cards and a panel over Hoppy core's MCP tools ([ADR 0009](docs/decisions/0009-infinitary-as-hoppy-ui.md)).
 
 ## Layout
 
-| Package         | What it owns                                             |
-| --------------- | -------------------------------------------------------- |
-| `@hoppy/shared` | Glossary types                                           |
-| `@hoppy/core`   | Hoppy core MCP server and `core.db`                      |
-| `@hoppy/intake` | Hoppy intake MCP server, `IntakeSource`, and `intake.db` |
-| `@hoppy/ui`     | Effect UI board (Digest and Pipeline are placeholders)   |
+| Package         | What it owns                                                           |
+| --------------- | ---------------------------------------------------------------------- |
+| `@hoppy/shared` | Glossary types                                                         |
+| `@hoppy/core`   | Hoppy core MCP server and `core.db`                                    |
+| `@hoppy/intake` | Hoppy intake MCP server, `IntakeSource`, and `intake.db`               |
+| `@hoppy/ui`     | Effect UI board for development (Digest and Pipeline are placeholders) |
 
-The UI talks only to Hoppy core. See [docs/architecture.md](docs/architecture.md) and [docs/glossary.md](docs/glossary.md).
+The UI, whether Infinitary or `@hoppy/ui`, talks only to Hoppy core. See [docs/architecture.md](docs/architecture.md) and [docs/glossary.md](docs/glossary.md).
 
 ## Develop
 
@@ -36,7 +36,7 @@ node packages/intake/dist/main.js
 pnpm --filter @hoppy/ui dev
 ```
 
-The dev page shows the board. Live board data is read by `CoreBoardClient` over MCP, which the smoke test exercises from Node. The page does not call a server yet.
+The dev page shows the board. Live board data is read by `CoreBoardClient` over MCP, which the smoke test exercises from Node. The page does not call a server. Infinitary reaches Hoppy core over stdio; see [DEVELOPMENT.md](DEVELOPMENT.md#infinitary-integration).
 
 The board mockup, with its placeholder cards, is [docs/mockups/hoppy-kanban-mockup.html](docs/mockups/hoppy-kanban-mockup.html).
 

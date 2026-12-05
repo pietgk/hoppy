@@ -1,4 +1,4 @@
-# Glossary (v5)
+# Glossary (v6)
 
 | Term              | Meaning                                                                                                                 |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -20,6 +20,7 @@
 | Human-in-the-loop | The step in the UI where the user selects or approves work.                                                             |
 | Hoppy core        | The MCP server that owns state, logic, and SQLite persistence.                                                          |
 | Hoppy intake      | The MCP server that owns the pluggable intake sources.                                                                  |
+| Hoppy board       | The view of board columns and board cards, shown in Infinitary as a panel and cards over Hoppy core's MCP tools.        |
 | FirstMate         | The separate developer-lane bot, not part of Hoppy.                                                                     |
 | Tabby             | The bot that tracks open tabs and work in progress and feeds Tabby intake items into Hoppy intake.                      |
 

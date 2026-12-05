@@ -39,6 +39,18 @@ HOPPY_CORE_DB_PATH=./local/core.db HOPPY_INTAKE_DB_PATH=./local/intake.db \
 
 Hoppy core reads only `HOPPY_CORE_DB_PATH`. Hoppy intake reads `HOPPY_INTAKE_DB_PATH` and the Gmail settings, which the child process inherits. `HOPPY_INTAKE_ENTRY` overrides the path to Hoppy intake's built `main.js`. A database path left unset means an in-memory database that is gone on restart. Stop and start core with the same `HOPPY_CORE_DB_PATH` to keep the board: a restart redelivers any intake whose acknowledgement was lost and creates no duplicate card.
 
+## Infinitary integration
+
+Infinitary is Hoppy's UI ([ADR 0009](docs/decisions/0009-infinitary-as-hoppy-ui.md)). Add Hoppy core in Infinitary as an MCP integration whose command is the built server, with file-backed databases so the board survives restarts. Use absolute paths on your machine:
+
+```text
+HOPPY_CORE_DB_PATH=/absolute/path/local/core.db HOPPY_INTAKE_DB_PATH=/absolute/path/local/intake.db node --no-warnings /absolute/path/packages/core/dist/main.js
+```
+
+Build first with `pnpm exec tsc -b`, and create the `local` folder. Infinitary turns the `NAME=value` words into hidden secrets, so put the Gmail variables in the same way and never in a committed file. Core starts Hoppy intake itself and passes it that environment; set `HOPPY_INTAKE_ENTRY` only to override the intake `main.js`.
+
+Infinitary runs a tool marked read-only without asking and asks before any other. `list_board` and `get_card` are read-only; `move_card` is a change and asks. Infinitary stops the program after 5 idle minutes, and the next call starts it again on the same database files.
+
 ## Backlog and review
 
 Issues are the backlog. The user reviews and merges. Do not merge your own pull request as part of opening it.

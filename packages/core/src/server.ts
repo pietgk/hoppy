@@ -17,14 +17,14 @@ const ListBoard = Tool.make("list_board", {
     "List Hoppy board columns and cards. Starts an intake pull in the background; new cards show on a later read.",
   success: Board,
   failure: BoardReadError,
-});
+}).annotate(Tool.Readonly, true);
 
 const GetCard = Tool.make("get_card", {
   description: "Read one board card with its intake item and event log.",
   parameters: GetCardRequest,
   success: CardDetail,
   failure: GetCardFailure,
-});
+}).annotate(Tool.Readonly, true);
 
 const MoveCard = Tool.make("move_card", {
   description:
@@ -32,7 +32,9 @@ const MoveCard = Tool.make("move_card", {
   parameters: MoveCardRequest,
   success: CardDetail,
   failure: MoveCardFailure,
-});
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
 
 const CoreTools = Toolkit.make(ListBoard, GetCard, MoveCard);
 
