@@ -219,7 +219,8 @@ export const writeEnvFile = async (
   } catch {
     return writeFailed;
   }
-  // `.env.*` is gitignored, so a temp file left by a crash is never committed.
+  // Beside `.env` this name matches the `.env.*` gitignore rule, so a temp file left by a crash
+  // is never committed.
   const tempPath = `${target}.${randomBytes(6).toString("hex")}.tmp`;
   let handle: Awaited<ReturnType<typeof openFile>>;
   try {
