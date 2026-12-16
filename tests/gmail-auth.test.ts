@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   buildAuthUrl,
+  type Clipboard,
   exchangeCode,
   gmailScopes,
   missingScopes,
@@ -199,6 +200,40 @@ describe("runGmailAuth", () => {
     await rm(directory, { recursive: true, force: true });
   });
 
+  /** Stands in for the user's browser: Google redirects to the loopback address with a code. */
+  const signInWith =
+    (state?: string) =>
+    (authUrl: string): void => {
+      const url = new URL(authUrl);
+      const redirect = new URL(url.searchParams.get("redirect_uri") ?? "");
+      redirect.searchParams.set("code", "fixture-code");
+      redirect.searchParams.set("state", state ?? url.searchParams.get("state") ?? "");
+      void fetch(redirect);
+    };
+
+  /** A clipboard that keeps its text in memory and records every write. */
+  const memoryClipboard = () => {
+    const writes: string[] = [];
+    let text = "";
+    const clipboard: Clipboard = {
+      write: async (next) => {
+        writes.push(next);
+        text = next;
+        return true;
+      },
+      read: async () => text,
+    };
+    return { clipboard, writes };
+  };
+
+  const writeEnvDeps = {
+    deliver: "env-file",
+    environment: {},
+    prompt: undefined,
+    clipboard: undefined,
+    clipboardMs: 0,
+  } as const;
+
   it("signs in through the loopback callback and writes the refresh token without logging it", async () => {
     await writeFile(envPath, envFixture);
     await chmod(envPath, 0o644);
@@ -206,20 +241,14 @@ describe("runGmailAuth", () => {
     const tokenBodies: string[] = [];
 
     const result = await runGmailAuth({
+      ...writeEnvDeps,
       envPath,
       log: (line) => logged.push(line),
       fetch: async (_url, init) => {
         tokenBodies.push(String(init?.body));
         return tokenResponse();
       },
-      openBrowser: (authUrl) => {
-        // Stands in for the captain's browser: Google redirects to the loopback address with a code.
-        const url = new URL(authUrl);
-        const redirect = new URL(url.searchParams.get("redirect_uri") ?? "");
-        redirect.searchParams.set("code", "fixture-code");
-        redirect.searchParams.set("state", url.searchParams.get("state") ?? "");
-        void fetch(redirect);
-      },
+      openBrowser: signInWith(),
     });
 
     expect(result.ok).toBe(true);
@@ -237,22 +266,18 @@ describe("runGmailAuth", () => {
     await writeFile(envPath, envFixture);
 
     const result = await runGmailAuth({
+      ...writeEnvDeps,
       envPath,
       log: () => {},
       fetch: async () => tokenResponse(),
-      openBrowser: (authUrl) => {
-        const redirect = new URL(new URL(authUrl).searchParams.get("redirect_uri") ?? "");
-        redirect.searchParams.set("code", "fixture-code");
-        redirect.searchParams.set("state", "wrong-state");
-        void fetch(redirect);
-      },
+      openBrowser: signInWith("wrong-state"),
     });
 
     expect(result.ok).toBe(false);
     expect(await readFile(envPath, "utf8")).toBe(envFixture);
   });
 
-  it("fails before opening a browser when the client secret is not set", async () => {
+  it("fails before opening a browser when the client secret is not set and no terminal can ask", async () => {
     await writeFile(
       envPath,
       envFixture.replace(`GMAIL_CLIENT_SECRET=${fixtureClientSecret}`, "GMAIL_CLIENT_SECRET="),
@@ -260,6 +285,7 @@ describe("runGmailAuth", () => {
     let opened = false;
 
     const result = await runGmailAuth({
+      ...writeEnvDeps,
       envPath,
       log: () => {},
       fetch: async () => tokenResponse(),
@@ -271,6 +297,69 @@ describe("runGmailAuth", () => {
     expect(result.ok).toBe(false);
     expect(opened).toBe(false);
     if (!result.ok) expect(result.error.message).toContain("GMAIL_CLIENT_SECRET");
+  });
+
+  // The user moved the Gmail keys out of .env into Infinitary's Secrets: a new token goes to the
+  // clipboard for the hoppy integration's command and never into a file or the log.
+  it("copies the new token to the clipboard as the integration word, leaves .env alone, and clears it after the wait", async () => {
+    const envWithoutGmail = "# Local settings. Synthetic values.\nHOPPY_CORE_DB_PATH=:memory:\n";
+    await writeFile(envPath, envWithoutGmail);
+    const { clipboard, writes } = memoryClipboard();
+    const logged: string[] = [];
+
+    const result = await runGmailAuth({
+      envPath,
+      deliver: "clipboard",
+      environment: {
+        GMAIL_CLIENT_ID: fixtureClientId,
+        GMAIL_CLIENT_SECRET: fixtureClientSecret,
+      },
+      prompt: undefined,
+      clipboard,
+      clipboardMs: 0,
+      log: (line) => logged.push(line),
+      fetch: async () => tokenResponse(),
+      openBrowser: signInWith(),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(writes).toEqual([`GMAIL_REFRESH_TOKEN=${fixtureRefreshToken}`, ""]);
+    expect(await readFile(envPath, "utf8")).toBe(envWithoutGmail);
+    expect(await readdir(directory)).toEqual([".env"]);
+    expect(logged.join("\n")).not.toContain(fixtureRefreshToken);
+    expect(logged.join("\n")).not.toContain(fixtureClientSecret);
+  });
+
+  // With the keys gone from .env, the terminal is where the user gives them for a new sign-in.
+  it("asks for the client id and, without echo, the client secret when neither the environment nor .env has them", async () => {
+    const asked: Array<{ question: string; hidden: boolean }> = [];
+    const tokenBodies: string[] = [];
+    const { clipboard, writes } = memoryClipboard();
+
+    const result = await runGmailAuth({
+      envPath,
+      deliver: "clipboard",
+      environment: {},
+      prompt: async (question, hidden) => {
+        asked.push({ question, hidden });
+        return hidden ? ` ${fixtureClientSecret} ` : fixtureClientId;
+      },
+      clipboard,
+      clipboardMs: 0,
+      log: () => {},
+      fetch: async (_url, init) => {
+        tokenBodies.push(String(init?.body));
+        return tokenResponse();
+      },
+      openBrowser: signInWith(),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(asked.map(({ hidden }) => hidden)).toEqual([false, true]);
+    const body = new URLSearchParams(tokenBodies[0]);
+    expect(body.get("client_id")).toBe(fixtureClientId);
+    expect(body.get("client_secret")).toBe(fixtureClientSecret);
+    expect(writes[0]).toBe(`GMAIL_REFRESH_TOKEN=${fixtureRefreshToken}`);
   });
 });
 
