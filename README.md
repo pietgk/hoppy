@@ -2,7 +2,7 @@
 
 ![Hoppy the kangaroo](docs/mascot.svg)
 
-Hoppy is one intake inbox. Intake items arrive from pluggable intake sources. The intake handler dedupes them, tracks intake status, and (later) dispatches them to duty bots. The Hoppy board is the main view: the user handles only what needs them.
+Hoppy is one intake inbox. Intake items arrive from pluggable intake sources. The intake handler dedupes them, tracks intake status, and can dispatch them to a configured duty bot. The Hoppy board is the main view: the user handles only what needs them.
 
 FirstMate is a separate developer-lane bot and is not part of Hoppy.
 
@@ -39,6 +39,8 @@ pnpm --filter @hoppy/ui dev
 The dev page shows the board. Live board data is read by `CoreBoardClient` over MCP, which the smoke test exercises from Node. The page does not call a server. Infinitary reaches Hoppy core over stdio; see [DEVELOPMENT.md](DEVELOPMENT.md#infinitary-integration).
 
 The board mockup, with its placeholder cards, is [docs/mockups/hoppy-kanban-mockup.html](docs/mockups/hoppy-kanban-mockup.html).
+
+On macOS, [Hoppy tick](DEVELOPMENT.md#hoppy-tick) runs one pass with the board closed while Infinitary stays running. `bin/hoppy --help` lists the command and LaunchAgent options.
 
 ## License
 

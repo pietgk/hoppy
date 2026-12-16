@@ -11,6 +11,7 @@ import {
   MoveCardRequest,
 } from "./board-store.ts";
 import { IntakePull } from "./pull.ts";
+import { tickDirectory } from "./tick.ts";
 import { WritebackRunner } from "./writeback.ts";
 
 const ListBoard = Tool.make("list_board", {
@@ -57,5 +58,13 @@ export const CoreServer = McpServer.layerStdio({
   name: "hoppy-core",
   version: "0.0.0",
   protocols: [McpProtocol.v2025_11_25],
-  registrations: McpServer.toolkit(CoreTools).pipe(Layer.provide(handlers)),
+  registrations: Layer.merge(
+    McpServer.toolkit(CoreTools).pipe(Layer.provide(handlers)),
+    McpServer.resource({
+      name: "Hoppy scheduling mode",
+      uri: "hoppy://tick/mode",
+      mimeType: "text/plain",
+      content: Effect.map(tickDirectory, (dir) => (dir ? "launchd" : "timers")),
+    }),
+  ),
 });
