@@ -56,11 +56,18 @@ it.effect("an unlabelled mail from a listed sender arrives as a job-alert with i
         ["alertmessage1", "job-alert", "gmail", "3 new roles at Example Co"],
         // On the label and from a listed sender: one item, not two.
         ["alertmessage3", "job-alert", "gmail", "Roles you saved at Example Co"],
+        // On the label with the listed address only inside a quoted name: an ordinary item.
+        ["alertmessage4", "gmail", "gmail", "Labelled mail with a spoofed name"],
         ["examplemessage1", "gmail", "gmail", "Application received — Example Co"],
       ],
     );
-    // alertmessage2 matches Gmail's `from:` search but its address is not the listed one.
-    assert.deepStrictEqual(yield* storedIds, ["alertmessage1", "alertmessage3", "examplemessage1"]);
+    // alertmessage2 and 5 match Gmail's `from:` search but their sender is not the listed address.
+    assert.deepStrictEqual(yield* storedIds, [
+      "alertmessage1",
+      "alertmessage3",
+      "alertmessage4",
+      "examplemessage1",
+    ]);
     const asked = searches(urls);
     assert.equal(asked.length, 1);
     assert.equal(
@@ -76,10 +83,10 @@ it.effect("a later fetch does not store an alert again", () => {
   const urls: Array<string> = [];
   return Effect.gen(function* () {
     const gmail = yield* (yield* IntakeSources).get("gmail");
-    assert.equal((yield* gmail.fetchNew(null)).length, 3);
+    assert.equal((yield* gmail.fetchNew(null)).length, 4);
     const before = yield* cursor;
     assert.deepStrictEqual(yield* gmail.fetchNew(before), []);
-    assert.equal((yield* storedIds).length, 3);
+    assert.equal((yield* storedIds).length, 4);
     assert.equal(searches(urls).length, 2);
   }).pipe(
     Effect.provide(withIntake("alerts", { HOPPY_JOB_ALERT_FROM: "alerts@example.com" }, urls)),
@@ -94,6 +101,7 @@ it.effect("without the sender setting no search runs and no alert is fetched", (
       intakes.map((item) => [item.externalId, item.kind]),
       [
         ["alertmessage3", "gmail"],
+        ["alertmessage4", "gmail"],
         ["examplemessage1", "gmail"],
       ],
     );

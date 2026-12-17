@@ -13,6 +13,9 @@ const env = {
   GMAIL_CLIENT_SECRET: "example-client-secret",
   GMAIL_REFRESH_TOKEN: "example-refresh-token",
   GMAIL_LABEL_IN: "Hoppy/In",
+  ...(process.env.HOPPY_JOB_ALERT_FROM === undefined
+    ? {}
+    : { HOPPY_JOB_ALERT_FROM: process.env.HOPPY_JOB_ALERT_FROM }),
 };
 /** The parent reads these lines to see what Hoppy intake asked the scripted mailbox to change. */
 const writeLog = process.env.SCRIPTED_GMAIL_WRITE_LOG;

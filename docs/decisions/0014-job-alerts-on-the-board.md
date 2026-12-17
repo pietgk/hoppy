@@ -16,7 +16,7 @@ The user gets job-alert mail from a few senders. Moving each mail into `Hoppy/In
 
 **Kind.** A message from a listed sender is stored with a `jobAlert` flag, and its canonical intake and board item get the kind `job-alert`. Every other item keeps its source type as its kind. The flag is decided when the message is fetched; a later change to the sender list does not relabel stored items.
 
-**Reading the card.** `list_board` cards carry `kind` (a standalone card has `card`). `get_card` answers `origin`: the source type and the source's id for the item, which for Gmail is the message id. A reader with access to the mailbox opens the whole mail with it. Core stores the origin on the intake item (`origin_type`, `origin_id`). An item accepted before this change has no stored origin and answers `null`; core never kept its external id.
+**Reading the card.** `list_board` cards carry `kind` (a standalone card has `card`). `get_card` answers `origin`: the source type and the source's id for the item, which for Gmail is the message id. A reader with access to the mailbox opens the whole mail with it. Core stores the origin on the intake item (`origin_type`, `origin_id`). An item accepted before this change has no origin columns and answers `null`; its `deduped` event still holds the source type and external id inside its dedupe key, and no backfill is made.
 
 **Panel.** By default a job alert raises no stack card. The rail line counts them (`3 job alerts`) beside the New and Needs-you counts, and the board still lists them. Every other New item raises its card as in ADR 0009. This narrows "every New item raises a stack card" for job alerts only.
 

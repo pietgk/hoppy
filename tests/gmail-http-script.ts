@@ -41,12 +41,19 @@ const jsonResponse = (
 /**
  * Placeholder mail for the `alerts` script. alertmessage1 is an unlabelled alert, alertmessage2
  * a sender Gmail's `from:` would also match but that is not the listed address, and
- * alertmessage3 an alert that also carries the Hoppy/In label.
+ * alertmessage3 an alert that also carries the Hoppy/In label, and alertmessage4 and 5 mail whose
+ * display name holds the listed address: 4 carries the label, 5 is found only by search.
  */
 const alertMessages: Record<string, { from: string; labelIds: Array<string> }> = {
   alertmessage1: { from: "Example Alerts <alerts@example.com>", labelIds: ["INBOX"] },
   alertmessage2: { from: "alerts@example.com.example.net", labelIds: ["INBOX"] },
   alertmessage3: { from: "alerts@example.com", labelIds: ["INBOX", "Label_1"] },
+  // The listed address sits inside a quoted display name; the sender is someone else.
+  alertmessage4: {
+    from: '"<alerts@example.com>" <other@example.net>',
+    labelIds: ["INBOX", "Label_1"],
+  },
+  alertmessage5: { from: '"<alerts@example.com>" <other@example.net>', labelIds: ["INBOX"] },
 };
 
 const messageResponse = (id: string) => {
@@ -59,6 +66,8 @@ const messageResponse = (id: string) => {
     alertmessage1: "3 new roles at Example Co",
     alertmessage2: "Look-alike sender",
     alertmessage3: "Roles you saved at Example Co",
+    alertmessage4: "Labelled mail with a spoofed name",
+    alertmessage5: "Unlabelled mail with a spoofed name",
   };
   const labelId = id === "examplemessage4" ? "Label_4" : "Label_1";
   return {
@@ -248,8 +257,8 @@ export const scriptedGmail = (
         }
         if (script === "alerts" || script === "alerts-search-refused") {
           const found = url.searchParams.has("q")
-            ? ["alertmessage1", "alertmessage2", "alertmessage3"]
-            : ["examplemessage1", "alertmessage3"];
+            ? ["alertmessage1", "alertmessage2", "alertmessage3", "alertmessage5"]
+            : ["examplemessage1", "alertmessage3", "alertmessage4"];
           return Effect.succeed(
             jsonResponse(request, 200, {
               messages: found.map((id) => ({ id, threadId: `thread-${id}` })),

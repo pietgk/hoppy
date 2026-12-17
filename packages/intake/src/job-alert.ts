@@ -22,10 +22,37 @@ export const parseJobAlertSenders = (raw: string): ReadonlyArray<string> => {
   return entries;
 };
 
-/** The address in a From header: `Name <alerts@example.com>` and `alerts@example.com` both give it. */
+/** The From header without its quoted display names and comments, or null when one is left open. */
+const withoutQuotedAndComments = (header: string): string | null => {
+  let out = "";
+  let quoted = false;
+  let depth = 0;
+  for (let i = 0; i < header.length; i++) {
+    const char = header.charAt(i);
+    if (quoted || depth > 0) {
+      if (char === "\\") i++;
+      else if (quoted && char === '"') quoted = false;
+      else if (!quoted && char === "(") depth++;
+      else if (!quoted && char === ")") depth--;
+    } else if (char === '"') quoted = true;
+    else if (char === "(") depth = 1;
+    else out += char;
+  }
+  return quoted || depth > 0 ? null : out;
+};
+
+/**
+ * The one mailbox address in a From header, lowercased: `Name <alerts@example.com>` and
+ * `alerts@example.com` give it. An address inside a quoted display name or a comment is not the
+ * sender, and a header with a list of mailboxes or a stray bracket is ambiguous, so both give "".
+ */
 export const fromAddress = (from: string): string => {
-  const angled = /<([^<>]+)>/.exec(from);
-  return (angled?.[1] ?? from).trim().toLowerCase();
+  const outside = withoutQuotedAndComments(from);
+  if (outside === null || /[,;]/.test(outside)) return "";
+  const angled = [...outside.matchAll(/<([^<>]*)>/g)];
+  if (angled.length > 1) return "";
+  const candidate = (angled[0]?.[1] ?? outside).trim().toLowerCase();
+  return /^[^\s<>@]+@[^\s<>@]+$/.test(candidate) ? candidate : "";
 };
 
 /** True when the From header names one of the senders. */

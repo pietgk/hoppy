@@ -1,15 +1,7 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Empty, Row } from "@infinitary/ui";
 import { useEffect, useRef, useState } from "react";
-import {
-  type Board,
-  HANDLED,
-  NEEDS_YOU,
-  NEW,
-  newItemsToRaise,
-  newJobAlerts,
-  readBoard,
-} from "./board";
+import { type Board, HANDLED, NEW, newItemsToRaise, railSummary, readBoard } from "./board";
 
 const EVERY_MS = 60_000;
 const GMAIL_CARD = "gmail-warning";
@@ -54,21 +46,7 @@ export default function Panel({ store, integrations, cards, rail }: PanelProps) 
   useEffect(() => {
     if (!board) return;
     const failure = board.intake.failure;
-    const count = (id: string) => board.cards.filter((c) => c.columnId === id).length;
-    const alerts = newJobAlerts(board);
-    const fresh = count(NEW) - alerts;
-    const needs = count(NEEDS_YOU);
-    rail?.summarize(
-      failure
-        ? [{ line: "Can't read Gmail", lead: "Hoppy", tone: "warn" }]
-        : fresh + needs + alerts === 0
-          ? null
-          : [
-              ...(fresh ? [{ text: `${fresh} new`, strong: true }] : []),
-              ...(needs ? [{ text: `${needs} needs you` }] : []),
-              ...(alerts ? [{ text: `${alerts} job ${alerts === 1 ? "alert" : "alerts"}` }] : []),
-            ],
-    );
+    rail?.summarize(railSummary(board));
     // One card names the reason and the fix, revised in place if the reason changes, and
     // closed once a fetch works again.
     if (failure) {

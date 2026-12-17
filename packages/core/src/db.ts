@@ -107,8 +107,8 @@ const migration0003WritebackKeys = Effect.gen(function* () {
 
 /**
  * Where an intake item came from, so `get_card` can say which message to read. Items accepted
- * before this migration keep NULL: core never stored their external id, and the canonical id
- * does not encode it.
+ * before this migration keep NULL in these columns and are not backfilled. Their `deduped`
+ * event does hold the source type and external id inside its dedupe key.
  */
 const migration0004ItemOrigin = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

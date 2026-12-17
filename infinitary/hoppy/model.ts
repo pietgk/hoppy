@@ -75,3 +75,25 @@ export function newItemsToRaise(board: Board): Item[] {
 export function newJobAlerts(board: Board): number {
   return board.cards.filter((c) => c.columnId === NEW && c.kind === JOB_ALERT).length;
 }
+
+export type RailLine =
+  | { line: string; lead: string; tone: "warn" }
+  | { text: string; strong?: boolean };
+
+/**
+ * The rail's summary: the Gmail warning while a fetch fails, otherwise the counts of New items
+ * (job alerts apart), Needs-you items and job alerts, or null when all are zero.
+ */
+export function railSummary(board: Board): RailLine[] | null {
+  if (board.intake.failure) return [{ line: "Can't read Gmail", lead: "Hoppy", tone: "warn" }];
+  const count = (id: string) => board.cards.filter((c) => c.columnId === id).length;
+  const alerts = newJobAlerts(board);
+  const fresh = count(NEW) - alerts;
+  const needs = count(NEEDS_YOU);
+  if (fresh + needs + alerts === 0) return null;
+  return [
+    ...(fresh ? [{ text: `${fresh} new`, strong: true }] : []),
+    ...(needs ? [{ text: `${needs} needs you` }] : []),
+    ...(alerts ? [{ text: `${alerts} job ${alerts === 1 ? "alert" : "alerts"}` }] : []),
+  ];
+}

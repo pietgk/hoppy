@@ -39,6 +39,26 @@ it.effect(
       assert.equal(matchesJobAlertSender("alerts@example.com.example.net", senders), false);
       assert.equal(matchesJobAlertSender("jobs@notexample.org", senders), false);
       assert.equal(matchesJobAlertSender("not an address", senders), false);
+      // The sender is the address outside the quoted name, not one written inside it.
+      assert.equal(fromAddress('"<alerts@example.com>" <other@example.net>'), "other@example.net");
+      assert.equal(
+        matchesJobAlertSender('"<alerts@example.com>" <other@example.net>', senders),
+        false,
+      );
+      assert.equal(
+        matchesJobAlertSender(
+          '"Jobs, Example" (<other@example.net>) <alerts@example.com>',
+          senders,
+        ),
+        true,
+      );
+      // Two mailboxes or two bracket pairs are ambiguous, so neither counts as a listed sender.
+      assert.equal(matchesJobAlertSender("alerts@example.com, other@example.net", senders), false);
+      assert.equal(
+        matchesJobAlertSender("<alerts@example.com> <other@example.net>", senders),
+        false,
+      );
+      assert.equal(matchesJobAlertSender('"unclosed <alerts@example.com>', senders), false);
       assert.equal(matchesJobAlertSender("alerts@example.com", []), false);
     }),
 );

@@ -325,7 +325,7 @@ export const BoardStoreLive = Layer.effect(
               INSERT INTO intake_event (id, intake_item_id, card_id, type, actor, payload, at)
               VALUES (
                 ${`evt_${yield* random.uuidV4()}`}, ${itemId}, ${cardId}, 'fetched', ${fetchedActor},
-                ${JSON.stringify({ sourceType: intake.kind, firstSeenAt: intake.firstSeenAt })}, ${at}
+                ${JSON.stringify({ sourceType: intake.origin.sourceType, firstSeenAt: intake.firstSeenAt })}, ${at}
               )
             `;
             yield* sql`
