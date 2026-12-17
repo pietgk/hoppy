@@ -210,7 +210,7 @@ export const writeEnvFile = async (
   open: typeof openFile = openFile,
 ): Promise<Outcome<void>> => {
   const writeFailed = fail(
-    `Could not write GMAIL_REFRESH_TOKEN to ${envPath}. Check the folder is writable and run pnpm gmail:auth again.`,
+    `Could not write GMAIL_REFRESH_TOKEN to ${envPath}. Check the folder is writable and run pnpm gmail:auth --write-env again.`,
   );
   let target: string;
   try {
@@ -244,7 +244,7 @@ export const writeEnvFile = async (
   if (!isPrivate) {
     await discard();
     return fail(
-      `Could not make a file beside ${envPath} readable only by you, so GMAIL_REFRESH_TOKEN was not written. Keep .env on a disk with Unix file permissions and run pnpm gmail:auth again.`,
+      `Could not make a file beside ${envPath} readable only by you, so GMAIL_REFRESH_TOKEN was not written. Keep .env on a disk with Unix file permissions and run pnpm gmail:auth --write-env again.`,
     );
   }
   try {
@@ -259,36 +259,82 @@ export const writeEnvFile = async (
   return { ok: true, value: undefined };
 };
 
+/** Where a new refresh token goes: the clipboard, or `GMAIL_REFRESH_TOKEN` in the env file. */
+export type TokenDelivery = "clipboard" | "env-file";
+
+export interface Clipboard {
+  /** Replaces the clipboard's text; false when the copy failed. */
+  readonly write: (text: string) => Promise<boolean>;
+  /** The clipboard's text, or undefined when it cannot be read. */
+  readonly read: () => Promise<string | undefined>;
+}
+
 export interface GmailAuthDeps {
   readonly envPath: string;
+  readonly deliver: TokenDelivery;
+  /** The process environment. `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET` here win over the env file. */
+  readonly environment: Readonly<Record<string, string | undefined>>;
+  /** Asks on the terminal; `hidden` echoes nothing. Undefined when there is no terminal. */
+  readonly prompt: ((question: string, hidden: boolean) => Promise<string>) | undefined;
+  /** Undefined where no clipboard command is known. */
+  readonly clipboard: Clipboard | undefined;
+  /** How long the copied token may stay on the clipboard before it is cleared. */
+  readonly clipboardMs: number;
   readonly fetch: typeof fetch;
   readonly openBrowser: (url: string) => void;
   readonly log: (line: string) => void;
 }
 
 /**
- * Runs the Desktop loopback OAuth flow for both Gmail scopes and writes `GMAIL_REFRESH_TOKEN`
- * into the env file. The token is never logged.
+ * The client id and secret, from the environment, then the env file, then the terminal. Once the
+ * keys live in Infinitary instead of `.env`, the terminal is the only place left to give them.
+ */
+const clientKeys = async (
+  deps: GmailAuthDeps,
+  envText: string | undefined,
+): Promise<Outcome<{ readonly clientId: string; readonly clientSecret: string }>> => {
+  const fromFile = envText === undefined ? new Map<string, string>() : parseEnvText(envText);
+  const known = (name: string): string =>
+    (deps.environment[name] ?? "").trim() || (fromFile.get(name) ?? "").trim();
+  let clientId = known("GMAIL_CLIENT_ID");
+  let clientSecret = known("GMAIL_CLIENT_SECRET");
+  if (deps.prompt !== undefined) {
+    if (clientId === "") clientId = (await deps.prompt("Gmail OAuth client id: ", false)).trim();
+    if (clientSecret === "") {
+      clientSecret = (await deps.prompt("Gmail OAuth client secret (not shown): ", true)).trim();
+    }
+  }
+  if (clientId === "" || clientSecret === "") {
+    return fail(
+      "Give GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET in the environment or in .env, or run pnpm gmail:auth in a terminal to type them, then run it again.",
+    );
+  }
+  return { ok: true, value: { clientId, clientSecret } };
+};
+
+/**
+ * Runs the Desktop loopback OAuth flow for both Gmail scopes and hands over the new
+ * `GMAIL_REFRESH_TOKEN`: on the clipboard as the word to paste into the Infinitary integration's
+ * command, or written into the env file. The token and the client secret are never logged.
  */
 export const runGmailAuth = async (
   deps: GmailAuthDeps,
-): Promise<Outcome<{ readonly envPath: string }>> => {
-  let envText: string;
-  try {
-    envText = await readFile(deps.envPath, "utf8");
-  } catch {
+): Promise<Outcome<{ readonly delivered: TokenDelivery }>> => {
+  const envText = await readFile(deps.envPath, "utf8").catch(() => undefined);
+  if (deps.deliver === "env-file" && envText === undefined) {
     return fail(
-      "No .env file here. Copy .env.example to .env, set GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET, then run pnpm gmail:auth again.",
+      "No .env file here. Copy .env.example to .env, then run pnpm gmail:auth --write-env again.",
     );
   }
-  const values = parseEnvText(envText);
-  const clientId = values.get("GMAIL_CLIENT_ID") ?? "";
-  const clientSecret = values.get("GMAIL_CLIENT_SECRET") ?? "";
-  if (clientId === "" || clientSecret === "") {
+  const clipboard = deps.deliver === "clipboard" ? deps.clipboard : undefined;
+  if (deps.deliver === "clipboard" && clipboard === undefined) {
     return fail(
-      "Set GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET in .env, then run pnpm gmail:auth again.",
+      "No clipboard command is known on this system. Run pnpm gmail:auth --write-env to write the token into .env instead.",
     );
   }
+  const keys = await clientKeys(deps, envText);
+  if (!keys.ok) return keys;
+  const { clientId, clientSecret } = keys.value;
 
   const state = randomBytes(24).toString("base64url");
   const callback = await waitForCode({
@@ -310,10 +356,28 @@ export const runGmailAuth = async (
     fetch: deps.fetch,
   });
   if (!exchanged.ok) return exchanged;
+  const refreshToken = exchanged.value.refreshToken;
 
-  const nextEnv = setEnvValue(envText, "GMAIL_REFRESH_TOKEN", exchanged.value.refreshToken);
-  const written = await writeEnvFile(deps.envPath, nextEnv);
-  if (!written.ok) return written;
-  deps.log(`Wrote GMAIL_REFRESH_TOKEN to ${deps.envPath}. The value is not shown.`);
-  return { ok: true, value: { envPath: deps.envPath } };
+  if (clipboard === undefined) {
+    const nextEnv = setEnvValue(envText ?? "", "GMAIL_REFRESH_TOKEN", refreshToken);
+    const written = await writeEnvFile(deps.envPath, nextEnv);
+    if (!written.ok) return written;
+    deps.log(`Wrote GMAIL_REFRESH_TOKEN to ${deps.envPath}. The value is not shown.`);
+    return { ok: true, value: { delivered: "env-file" } };
+  }
+
+  const word = `GMAIL_REFRESH_TOKEN=${refreshToken}`;
+  if (!(await clipboard.write(word))) {
+    return fail("Could not copy the token to the clipboard. Run pnpm gmail:auth again.");
+  }
+  const seconds = Math.round(deps.clipboardMs / 1000);
+  deps.log("Copied GMAIL_REFRESH_TOKEN=<new token> to the clipboard. The value is not shown.");
+  deps.log(
+    "In Infinitary, open Settings, then Integrations, choose Edit command on the hoppy row, and paste it in place of the GMAIL_REFRESH_TOKEN word.",
+  );
+  deps.log(`The clipboard is cleared in ${seconds} seconds if it still holds the token.`);
+  await new Promise((resolve) => setTimeout(resolve, deps.clipboardMs));
+  // Something copied since then is the user's, so only the token itself is cleared.
+  if ((await clipboard.read()) === word) await clipboard.write("");
+  return { ok: true, value: { delivered: "clipboard" } };
 };
