@@ -7,6 +7,8 @@ export const CanonicalIntake = Schema.Struct({
   sourceId: Schema.String,
   sourceType: IntakeSourceType,
   externalId: Schema.String,
+  /** `job-alert` for a job alert, otherwise the source type. */
+  kind: Schema.String,
   title: Schema.String,
   summary: Schema.String,
   firstSeenAt: Schema.String,

@@ -33,6 +33,16 @@ export const IntakeItem = Schema.Struct({
 });
 export type IntakeItem = typeof IntakeItem.Type;
 
+/**
+ * Where an intake item came from: the source type and the id the source gives it, which for
+ * Gmail is the message id. A reader with access to the source can open the whole item with it.
+ */
+export const IntakeOrigin = Schema.Struct({
+  sourceType: Schema.String,
+  externalId: Schema.String,
+});
+export type IntakeOrigin = typeof IntakeOrigin.Type;
+
 /** The column a board card sits in. */
 export const BoardColumn = Schema.Struct({
   id: Schema.String,
@@ -42,10 +52,17 @@ export const BoardColumn = Schema.Struct({
 });
 export type BoardColumn = typeof BoardColumn.Type;
 
-/** An item on the Hoppy board. */
+/**
+ * The `kind` of an intake item that is a job alert: mail from one of the user's job-alert
+ * senders (ADR 0014). Every other item's kind is its source type.
+ */
+export const jobAlertKind = "job-alert";
+
+/** An item on the Hoppy board. `kind` is the kind of its intake item, or `card` for a standalone card. */
 export const BoardCard = Schema.Struct({
   id: Schema.String,
   intakeItemId: Schema.NullOr(Schema.String),
+  kind: Schema.String,
   columnId: Schema.String,
   rank: Schema.String,
   title: Schema.String,

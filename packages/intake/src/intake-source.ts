@@ -1,8 +1,8 @@
-import type { IntakeSourceType, WritebackAction } from "@hoppy/shared";
+import { type IntakeSourceType, jobAlertKind, type WritebackAction } from "@hoppy/shared";
 import { Context, Effect, Layer, Schema } from "effect";
 import type { RawIntake } from "./dedupe.ts";
 import { GmailClient, GmailMessage } from "./gmail-client.ts";
-import { gmailLabel, gmailLabelHandled } from "./gmail-config.ts";
+import { gmailJobAlerts, gmailLabel, gmailLabelHandled } from "./gmail-config.ts";
 import { describeFetchFailure, fetchGmailNew, gmailSourceId } from "./gmail-source.ts";
 import { RawIntakeRepo } from "./raw-intake-repo.ts";
 
@@ -30,7 +30,11 @@ export interface IntakeSource {
   readonly id: string;
   readonly type: IntakeSourceType;
   readonly enabled: boolean;
-  readonly describe: (payload: string) => { readonly title: string; readonly summary: string };
+  readonly describe: (payload: string) => {
+    readonly kind: string;
+    readonly title: string;
+    readonly summary: string;
+  };
   readonly fetchNew: (
     cursor: string | null,
   ) => Effect.Effect<ReadonlyArray<RawIntake>, IntakeSourceError>;
@@ -59,6 +63,7 @@ export const IntakeSourcesLive = Layer.effect(
     const repo = yield* RawIntakeRepo;
     const labelIn = yield* gmailLabel;
     const labelHandled = yield* gmailLabelHandled;
+    const jobAlerts = yield* gmailJobAlerts;
     const gmail: IntakeSource = {
       id: gmailSourceId,
       type: "gmail",
@@ -66,11 +71,15 @@ export const IntakeSourcesLive = Layer.effect(
       describe: (payload) => {
         const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(GmailMessage))(payload);
         return decoded._tag === "Some"
-          ? { title: decoded.value.subject.trim(), summary: decoded.value.snippet }
-          : { title: "", summary: "" };
+          ? {
+              kind: decoded.value.jobAlert === true ? jobAlertKind : "gmail",
+              title: decoded.value.subject.trim(),
+              summary: decoded.value.snippet,
+            }
+          : { kind: "gmail", title: "", summary: "" };
       },
       fetchNew: (cursor) =>
-        fetchGmailNew(gmailClient, repo, labelIn, cursor).pipe(
+        fetchGmailNew(gmailClient, repo, labelIn, cursor, jobAlerts).pipe(
           Effect.mapError((error) => {
             const described = describeFetchFailure(error);
             return new IntakeSourceError({ reason: described.reason, message: described.message });

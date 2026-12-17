@@ -106,6 +106,17 @@ const migration0003WritebackKeys = Effect.gen(function* () {
 }).pipe(Effect.asVoid);
 
 /**
+ * Where an intake item came from, so `get_card` can say which message to read. Items accepted
+ * before this migration keep NULL: core never stored their external id, and the canonical id
+ * does not encode it.
+ */
+const migration0004ItemOrigin = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE intake_item ADD COLUMN origin_type TEXT`;
+  yield* sql`ALTER TABLE intake_item ADD COLUMN origin_id TEXT`;
+}).pipe(Effect.asVoid);
+
+/**
  * Ordered migrations for core.db. Keys are `<id>_<name>`.
  * `0001_initial` is frozen: the first schema and the v1 board column seed.
  */
@@ -113,6 +124,7 @@ export const coreMigrations: Record<string, Effect.Effect<void, SqlError, SqlCli
   "0001_initial": migration0001Initial,
   "0002_intake_ref_unique": migration0002IntakeRef,
   "0003_writeback_keys": migration0003WritebackKeys,
+  "0004_item_origin": migration0004ItemOrigin,
 };
 
 /** Path to core.db. Missing values use an in-memory database. */

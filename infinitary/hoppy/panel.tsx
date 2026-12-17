@@ -1,7 +1,15 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Empty, Row } from "@infinitary/ui";
 import { useEffect, useRef, useState } from "react";
-import { type Board, HANDLED, NEEDS_YOU, NEW, readBoard } from "./board";
+import {
+  type Board,
+  HANDLED,
+  NEEDS_YOU,
+  NEW,
+  newItemsToRaise,
+  newJobAlerts,
+  readBoard,
+} from "./board";
 
 const EVERY_MS = 60_000;
 const GMAIL_CARD = "gmail-warning";
@@ -47,16 +55,18 @@ export default function Panel({ store, integrations, cards, rail }: PanelProps) 
     if (!board) return;
     const failure = board.intake.failure;
     const count = (id: string) => board.cards.filter((c) => c.columnId === id).length;
-    const fresh = count(NEW);
+    const alerts = newJobAlerts(board);
+    const fresh = count(NEW) - alerts;
     const needs = count(NEEDS_YOU);
     rail?.summarize(
       failure
         ? [{ line: "Can't read Gmail", lead: "Hoppy", tone: "warn" }]
-        : fresh + needs === 0
+        : fresh + needs + alerts === 0
           ? null
           : [
               ...(fresh ? [{ text: `${fresh} new`, strong: true }] : []),
               ...(needs ? [{ text: `${needs} needs you` }] : []),
+              ...(alerts ? [{ text: `${alerts} job ${alerts === 1 ? "alert" : "alerts"}` }] : []),
             ],
     );
     // One card names the reason and the fix, revised in place if the reason changes, and
@@ -72,10 +82,11 @@ export default function Panel({ store, integrations, cards, rail }: PanelProps) 
     } else {
       void cards.close(GMAIL_CARD);
     }
-    // One stack card per New item, raised once; closed when it leaves New.
-    const current = new Set(board.cards.filter((c) => c.columnId === NEW).map((c) => c.id));
-    for (const item of board.cards) {
-      if (item.columnId === NEW && !raised.current.has(item.id)) {
+    // One stack card per New item that is not a job alert, raised once; closed when it leaves New.
+    const toRaise = newItemsToRaise(board);
+    const current = new Set(toRaise.map((c) => c.id));
+    for (const item of toRaise) {
+      if (!raised.current.has(item.id)) {
         raised.current.add(item.id);
         void cards.emit({
           id: `item-${item.id}`.slice(0, 120),

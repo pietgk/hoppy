@@ -44,6 +44,10 @@ export const NewIntake = Schema.Struct({
   id: Schema.String,
   dedupeKey: Schema.String,
   sourceType: Schema.String,
+  /** The id the source gives the item; for Gmail, the message id. */
+  externalId: Schema.String,
+  /** `job-alert` for a job alert, otherwise the source type. */
+  kind: Schema.String,
   firstSeenAt: Schema.String,
   title: Schema.String,
   summary: Schema.String,

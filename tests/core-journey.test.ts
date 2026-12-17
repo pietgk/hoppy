@@ -39,6 +39,7 @@ const CardDetail = Schema.Struct({
       summary: Schema.String,
     }),
   ),
+  origin: Schema.NullOr(Schema.Struct({ sourceType: Schema.String, externalId: Schema.String })),
   events: Schema.Array(Event),
 });
 
@@ -112,9 +113,15 @@ it.live(
         assert.ok(card);
         assert.equal(card.title, "Application received — Example Co");
         assert.equal(card.columnId, "col_new");
+        assert.equal(card.kind, "gmail");
 
         const detail = yield* call("get_card", CardDetail, { cardId: card.id });
         assert.equal(detail.intakeItem?.intakeStatus, "new");
+        // get_card says which message the card came from, so a reader can open the whole mail.
+        assert.deepStrictEqual(detail.origin, {
+          sourceType: "gmail",
+          externalId: "examplemessage1",
+        });
         assert.equal(detail.intakeItem?.summary, "Thanks for applying to Example Co");
         assert.deepStrictEqual(
           detail.events.map((event) => [event.type, event.actor]),

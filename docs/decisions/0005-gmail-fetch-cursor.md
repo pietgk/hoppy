@@ -2,7 +2,7 @@
 
 Status: accepted
 
-Amended by [ADR 0008](0008-effect-conventions.md). Gmail settings are Effect `Config`. The label is read when the intake source layer is built. A successful access token is cached in memory. Tests use a scripted `HttpClient`.
+Amended by [ADR 0014](0014-job-alerts-on-the-board.md): the fetch also searches for mail from job-alert senders and dedupes by message id. Amended by [ADR 0008](0008-effect-conventions.md). Gmail settings are Effect `Config`. The label is read when the intake source layer is built. A successful access token is cached in memory. Tests use a scripted `HttpClient`.
 
 ## Decision
 

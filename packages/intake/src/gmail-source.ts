@@ -9,6 +9,7 @@ import {
   type GmailRateLimited,
   gmailAccessMessages,
 } from "./gmail-client.ts";
+import { jobAlertFloor } from "./job-alert.ts";
 import type { RawIntakeRepoShape } from "./raw-intake-repo.ts";
 
 export { gmailSourceId } from "./raw-intake-repo.ts";
@@ -51,7 +52,7 @@ export const describeFetchFailure = Match.type<FetchFailure>().pipe(
 const cursorKey = (cursor: string | null): string => (cursor === null ? "none" : cursor);
 
 /**
- * Fetches the in-label, writes one `raw_intake` row per new message, and stores
+ * Fetches the in-label and, when job-alert senders are set, their recent mail, writes one `raw_intake` row per new message, and stores
  * the Gmail history id in `fetch_cursor`. Does not write `canonical_intake`.
  */
 export const fetchGmailNew = (
@@ -59,11 +60,27 @@ export const fetchGmailNew = (
   repo: RawIntakeRepoShape,
   label: string,
   cursor: string | null,
+  jobAlerts: { readonly senders: ReadonlyArray<string>; readonly days: number } = {
+    senders: [],
+    days: 1,
+  },
 ) =>
   Effect.gen(function* () {
     const normalized = cursor === null || cursor.trim() === "" ? null : cursor.trim();
-    const knownIds = normalized === null ? [] : yield* repo.knownExternalIds;
-    const page = yield* gmail.fetchLabeled({ label, cursor: normalized, knownIds });
+    const searching = jobAlerts.senders.length > 0;
+    const knownIds = normalized === null && !searching ? [] : yield* repo.knownExternalIds;
+    const now = yield* DateTime.now;
+    const page = yield* gmail.fetchLabeled({
+      label,
+      cursor: normalized,
+      knownIds,
+      alerts: searching
+        ? {
+            senders: jobAlerts.senders,
+            after: jobAlertFloor(DateTime.toDate(now), jobAlerts.days),
+          }
+        : null,
+    });
     if (page.cursor.trim() === "") {
       return yield* Effect.fail(new GmailAccessError({ message: gmailAccessMessages.unreadable }));
     }

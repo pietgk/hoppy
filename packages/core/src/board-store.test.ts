@@ -13,6 +13,7 @@ const example = {
   dedupeKey: "gmail\u001fexamplemessage1",
   firstSeenAt: "2024-01-01T00:00:00.000Z",
   kind: "gmail",
+  origin: { sourceType: "gmail", externalId: "examplemessage1" },
   title: "Application received — Example Co",
   summary: "Thanks for applying to Example Co",
 };

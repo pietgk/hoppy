@@ -11,9 +11,11 @@ export {
   IntakeFailureReason,
   IntakeHealth,
   IntakeItem,
+  IntakeOrigin,
   IntakeSource,
   IntakeSourceType,
   IntakeStatus,
+  jobAlertKind,
   v1BoardColumns,
 } from "./domain.ts";
 export {

@@ -3,6 +3,7 @@ import { type Board, type BoardCard, v1BoardColumns } from "@hoppy/shared";
 const card = (id: string, columnId: string, title: string, updatedAt: string): BoardCard => ({
   id,
   intakeItemId: null,
+  kind: "card",
   columnId,
   rank: "a",
   title,
