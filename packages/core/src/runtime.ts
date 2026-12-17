@@ -4,6 +4,7 @@ import { SecureRandom } from "effect/crypto";
 import { BoardStoreLive } from "./board-store.ts";
 import { CoreDbLive } from "./db.ts";
 import { DispatchLive } from "./dispatch.ts";
+import { IntakeHealthLive } from "./health.ts";
 import { IntakeClientLive } from "./intake-client.ts";
 import { IntakePullLive, IntakePullTimer } from "./pull.ts";
 import { CoreServer } from "./server.ts";
@@ -16,7 +17,9 @@ const board = BoardStoreLive.pipe(
 );
 
 /** Board store plus the pull that fills it. The pull needs an `IntakeClient`. */
-export const CorePull = IntakePullLive.pipe(Layer.provideMerge(board));
+export const CorePull = IntakePullLive.pipe(
+  Layer.provideMerge(Layer.merge(board, IntakeHealthLive)),
+);
 
 /** Write-back runner over the board's database. It needs an `IntakeClient`. */
 export const CoreWriteback = WritebackRunnerLive.pipe(

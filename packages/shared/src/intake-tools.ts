@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { IntakeSourceType } from "./domain.ts";
+import { IntakeFailureReason, IntakeSourceType } from "./domain.ts";
 
 export const CanonicalIntake = Schema.Struct({
   id: Schema.String,
@@ -66,6 +66,17 @@ export const ProcessWritebacksResult = Schema.Struct({ writebacks: Schema.Array(
 export class IntakeReadError extends Schema.TaggedError<IntakeReadError>()("IntakeReadError", {
   message: Schema.String,
 }) {}
+
+/**
+ * An MCP tool failure reaches Hoppy core as its message text only, so a failed fetch carries
+ * its reason as a fixed prefix of that text: `credentials: Gmail credentials were rejected`.
+ */
+export const fetchFailureMessage = (reason: IntakeFailureReason, message: string): string =>
+  `${reason}: ${message}`;
+
+/** The reason a failure text carries, or undefined for a text that is not a failed fetch. */
+export const fetchFailureReason = (text: string): IntakeFailureReason | undefined =>
+  IntakeFailureReason.literals.find((reason) => text.startsWith(`${reason}: `));
 export class UnknownIntake extends Schema.TaggedError<UnknownIntake>()("UnknownIntake", {
   ids: Schema.Array(Schema.String),
 }) {}

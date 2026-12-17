@@ -1,4 +1,4 @@
-import { Board } from "@hoppy/shared";
+import { BoardRead } from "@hoppy/shared";
 import { Effect, Layer } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 import {
@@ -10,14 +10,15 @@ import {
   MoveCardFailure,
   MoveCardRequest,
 } from "./board-store.ts";
+import { IntakeHealth } from "./health.ts";
 import { IntakePull } from "./pull.ts";
 import { tickDirectory } from "./tick.ts";
 import { WritebackRunner } from "./writeback.ts";
 
 const ListBoard = Tool.make("list_board", {
   description:
-    "List Hoppy board columns and cards. Starts an intake pull in the background; new cards show on a later read.",
-  success: Board,
+    "List Hoppy board columns and cards, and in `intake` when the last good fetch from the mail source was and, if the latest fetch failed, the reason (credentials, access, rate-limit or persist) and since when. Starts an intake pull in the background; new cards and a changed `intake` show on a later read.",
+  success: BoardRead,
   failure: BoardReadError,
 }).annotate(Tool.Readonly, true);
 
@@ -44,9 +45,16 @@ const handlers = Layer.unwrap(
   Effect.gen(function* () {
     const store = yield* BoardStore;
     const pull = yield* IntakePull;
+    const health = yield* IntakeHealth;
     const writeback = yield* WritebackRunner;
     return CoreTools.toLayer({
-      list_board: () => pull.request().pipe(Effect.andThen(store.listBoard())),
+      list_board: () =>
+        pull.request().pipe(
+          Effect.andThen(store.listBoard()),
+          Effect.flatMap((board) =>
+            Effect.map(health.current(), (intake) => ({ ...board, intake })),
+          ),
+        ),
       get_card: ({ cardId }) => store.getCard(cardId),
       move_card: (request) => store.moveCard(request).pipe(Effect.tap(() => writeback.request())),
     });

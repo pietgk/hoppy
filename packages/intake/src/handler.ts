@@ -1,5 +1,6 @@
 import {
   type CanonicalIntake,
+  fetchFailureMessage,
   IntakeReadError,
   IntakeSourceType,
   type UnknownIntake,
@@ -184,12 +185,25 @@ export const IntakeHandlerLive = Layer.effect(
         }).pipe(
           Effect.catchTags({
             IntakeSourceError: (error) =>
-              Effect.fail(new IntakeReadError({ message: error.message })),
+              Effect.fail(
+                new IntakeReadError({
+                  message: fetchFailureMessage(error.reason, error.message),
+                }),
+              ),
             UnknownIntakeSource: () =>
               Effect.fail(new IntakeReadError({ message: "Unknown intake source" })),
-            SqlError: () => Effect.fail(new IntakeReadError({ message: "Intake storage failed" })),
+            SqlError: () =>
+              Effect.fail(
+                new IntakeReadError({
+                  message: fetchFailureMessage("persist", "Intake storage failed"),
+                }),
+              ),
             SchemaError: () =>
-              Effect.fail(new IntakeReadError({ message: "Intake storage failed" })),
+              Effect.fail(
+                new IntakeReadError({
+                  message: fetchFailureMessage("persist", "Intake storage failed"),
+                }),
+              ),
           }),
         ),
       getIntake: (id) => mapDb(repo.get(id).pipe(Effect.flatMap(project))),
