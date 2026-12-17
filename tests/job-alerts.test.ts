@@ -56,7 +56,7 @@ const withJourney = (
       HOPPY_INTAKE_DB_PATH: dbs[1] ?? "",
       HOPPY_INTAKE_ENTRY: scriptedIntake,
       SCRIPTED_GMAIL_SCRIPT: "alerts",
-      ...(sender === "" ? {} : { HOPPY_JOB_ALERT_FROM: sender }),
+      SCRIPTED_JOB_ALERT_FROM: sender,
     });
   }).pipe(Effect.scoped);
 

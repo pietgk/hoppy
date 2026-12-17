@@ -59,6 +59,13 @@ it.effect(
         false,
       );
       assert.equal(matchesJobAlertSender('"unclosed <alerts@example.com>', senders), false);
+      // Text after the bracketed address, or an unclosed bracket after it, is not a clean mailbox.
+      assert.equal(
+        matchesJobAlertSender("<alerts@example.com> <other@example.net", senders),
+        false,
+      );
+      assert.equal(matchesJobAlertSender("<alerts@example.com> other@example.net", senders), false);
+      assert.equal(matchesJobAlertSender("Name <alerts@example.com", senders), false);
       assert.equal(matchesJobAlertSender("alerts@example.com", []), false);
     }),
 );

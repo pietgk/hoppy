@@ -49,9 +49,10 @@ const withoutQuotedAndComments = (header: string): string | null => {
 export const fromAddress = (from: string): string => {
   const outside = withoutQuotedAndComments(from);
   if (outside === null || /[,;]/.test(outside)) return "";
-  const angled = [...outside.matchAll(/<([^<>]*)>/g)];
-  if (angled.length > 1) return "";
-  const candidate = (angled[0]?.[1] ?? outside).trim().toLowerCase();
+  const text = outside.trim();
+  // Either a bare address, or a display name without brackets and then one address in brackets
+  // that ends the header. Anything else could hide a second address from the match.
+  const candidate = (/^[^<>]*<([^<>]*)>$/.exec(text)?.[1] ?? text).trim().toLowerCase();
   return /^[^\s<>@]+@[^\s<>@]+$/.test(candidate) ? candidate : "";
 };
 
