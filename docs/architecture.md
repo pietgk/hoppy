@@ -8,6 +8,8 @@ flowchart LR
     BOTS["Duty bots (MCP clients)\napplylin · Research bot · Calendar bot · Future duty bot"]
     CL["Other MCP clients (LLMs, tools)"]
     FM["FirstMate (separate lane)"]
+    AGENT["launchd"] -->|hoppy tick| CORE
+    CORE -->|optional card ID dispatch| BOT["Local duty bot"]
     UI <-- "only link" --> CORE
     CORE <-- "pull undelivered · ack · write-back" --> INTAKE
     BOTS <-- "cards · status" --> CORE
@@ -20,6 +22,8 @@ Rules: the UI talks only to Hoppy core. Only Hoppy core touches core.db; only Ho
 Hoppy core runs one in-flight pull, every 60 seconds and in the background when `list_board` runs. `list_board` reads `core.db` and does not wait for that pull. The pull canonicalizes each raw intake whose `canonical_id` is null, returns undelivered canonical intakes (`list_new_intakes`, limit 100), and Hoppy core upserts an intake item by `intake_ref`: one transaction saves the item, its card in New and the `fetched`, `deduped` and `received` events ([ADR 0010](decisions/0010-gmail-label-write-back.md)). It acknowledges with `ack_intakes` only after that commit. See [ADR 0006](decisions/0006-intake-to-core-handoff.md).
 
 Hoppy intake applies a queued write-back through `IntakeSource.applyWriteback`; the Gmail source adds a label with `messages.modify`. Hoppy core's MCP tools are `list_board`, `get_card` and `move_card`. `move_card` takes a card id, a column id and an actor label. It saves the new column, the intake status and one `column_changed` event together, or changes nothing. A move to Handled also writes a `writeback_due` event in that transaction.
+
+An optional [Hoppy tick](decisions/0011-hoppy-tick.md) signals the running Hoppy core integration through a private socket. A listening rule keeps it active while Infinitary runs. A full quit pauses work because only the app can supply the Gmail server keys. Only the tick dispatches to a configured local duty bot.
 
 ## Databases
 

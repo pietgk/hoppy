@@ -62,6 +62,27 @@ When Hoppy core or Hoppy intake stops while starting, its last stderr line names
 
 Infinitary runs a tool marked read-only without asking and asks before any other. `list_board` and `get_card` are read-only; `move_card` is a change and asks. Infinitary stops the program after 5 idle minutes, and the next call starts it again on the same database files.
 
+## Hoppy tick
+
+The optional macOS job works with the board closed **while Infinitary is running**. Quitting the app stops its integration. The job cannot read Infinitary Secrets and never falls back to a file. Missed work resumes from the saved cursor and write-back log after the app and integration restart.
+
+1. In a stable checkout, run `pnpm exec tsc -b` and add `bin` to your PATH (`export PATH="$PWD/bin:$PATH"`). Keep this checkout and Node executable in place. Regenerate the job if either moves.
+2. Keep the existing file-backed database paths and Gmail server keys in the Hoppy integration. Add `HOPPY_TICK_DIR=/Users/you/.hoppy` before `node` in its command, replacing the example with the absolute path under your home folder. Core creates this directory with mode 0700. Use a short path: the full socket path must fit in 103 bytes. This setting replaces both internal timers with the local listener; board-triggered pulls and write-back still work.
+3. Refresh the integration and enable an Automation rule listening for Hoppy's **A resource changed** event. Its subscription to `hoppy://tick/mode` keeps the server running past five idle minutes. The resource describes the schedule, not each tick. No periodic model call is needed.
+4. Run `hoppy tick`. Expect `Hoppy tick: ok` or `busy` if a tick is already running. A worker error or missing listener exits nonzero. Individual Gmail attempt outcomes stay in the card log. For a different private directory, pass the matching `--dir` to both commands.
+5. Generate and load the per-user job:
+
+```bash
+mkdir -p "$HOME/Library/LaunchAgents"
+job="$HOME/Library/LaunchAgents/org.hoppy.tick.plist"
+hoppy launchd > "$job" && plutil -lint "$job" && launchctl bootstrap "gui/$(id -u)" "$job"
+launchctl print "gui/$(id -u)/org.hoppy.tick"
+```
+
+The job runs at load and every 60 seconds during a logged-in session, not while asleep or logged out. While the app is quit it reports no reply. Never add credentials to the plist. To remove the job, run `launchctl bootout "gui/$(id -u)/org.hoppy.tick"`, remove `~/Library/LaunchAgents/org.hoppy.tick.plist`, remove `HOPPY_TICK_DIR` from the integration command to restore its timers and disable the listening rule.
+
+For optional intake dispatch, set `HOPPY_DUTY_BOT` on **the integration** to a trusted executable's absolute path. This sends **every** as-yet-undispatched New card, including the backlog, oldest first (up to 100 per pass). The program gets the card ID as its only argument, a minimal system PATH, no shell and no Gmail credentials. It must deduplicate by card ID and acknowledge within ten seconds with exit code zero; do long work separately. A failure retries on a later tick. Hoppy records `dispatched` on success and leaves the board column alone. Omit the setting for no dispatch. See [ADR 0011](docs/decisions/0011-hoppy-tick.md).
+
 ## Backlog and review
 
 Issues are the backlog. The user reviews and merges. Do not merge your own pull request as part of opening it.

@@ -18,6 +18,7 @@
 | Calendar bot      | Duty bot for interview invites, reschedules and holds (a role for now).                                                 |
 | Future duty bot   | Placeholder for duty bots not named yet; each is added with one intake dispatch rule.                                   |
 | Human-in-the-loop | The step in the UI where the user selects or approves work.                                                             |
+| Hoppy tick        | One pass through intake pull, write-back and optional intake dispatch in the running Hoppy core integration.            |
 | Hoppy core        | The MCP server that owns state, logic, and SQLite persistence.                                                          |
 | Hoppy intake      | The MCP server that owns the pluggable intake sources.                                                                  |
 | Hoppy board       | The view of board columns and board cards, shown in Infinitary as a panel and cards over Hoppy core's MCP tools.        |

@@ -1,11 +1,13 @@
 import { NodeServices } from "@effect/platform-node";
-import { Layer } from "effect";
+import { Effect, Layer } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { BoardStoreLive } from "./board-store.ts";
 import { CoreDbLive } from "./db.ts";
+import { DispatchLive } from "./dispatch.ts";
 import { IntakeClientLive } from "./intake-client.ts";
 import { IntakePullLive, IntakePullTimer } from "./pull.ts";
 import { CoreServer } from "./server.ts";
+import { TickListener, tickDirectory } from "./tick.ts";
 import { WritebackRunnerLive, WritebackTimer } from "./writeback.ts";
 
 const board = BoardStoreLive.pipe(
@@ -22,9 +24,15 @@ export const CoreWriteback = WritebackRunnerLive.pipe(
   Layer.provideMerge(CorePull),
 );
 
-const pullStack = Layer.mergeAll(IntakePullTimer, WritebackTimer).pipe(
-  Layer.provideMerge(CoreWriteback),
+const scheduled = TickListener.pipe(
+  Layer.provide(DispatchLive.pipe(Layer.provide(SecureRandom.layerWebCrypto))),
 );
+const pullStack = Layer.unwrap(
+  Effect.gen(function* () {
+    const dir = yield* tickDirectory;
+    return dir ? scheduled : Layer.mergeAll(IntakePullTimer, WritebackTimer);
+  }),
+).pipe(Layer.provideMerge(CoreWriteback));
 
 /** Hoppy core composition root. Stdout is the MCP stream. */
 export const CoreLive = CoreServer.pipe(
