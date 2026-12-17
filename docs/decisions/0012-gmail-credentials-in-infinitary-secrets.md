@@ -1,4 +1,4 @@
-# ADR 0011: Gmail credentials live in Infinitary's Secrets
+# ADR 0012: Gmail credentials live in Infinitary's Secrets
 
 Status: accepted
 
@@ -19,6 +19,6 @@ A refresh token with `gmail.modify` can read and relabel the whole mailbox. In `
 ## Consequences
 
 - Only the user can write or change the values, through Edit command on the integration's row in Infinitary's settings. No agent or script sees them.
-- Hoppy started any other way, such as from a terminal or by a scheduled job while Infinitary is closed, gets no Gmail credentials from Infinitary. It needs the three variables from another source, or it records a missing-credentials fetch failure.
+- Hoppy started any other way, such as from a terminal, gets no Gmail credentials from Infinitary. It needs the three variables from another source, or it records a missing-credentials fetch failure. A [Hoppy tick](0011-hoppy-tick.md) starts no Hoppy of its own; it signals the integration Infinitary started, so it pauses while Infinitary is quit.
 - Revoking a token at Google revokes the access the account gave the app. Every refresh token from that grant stops working, including the one on the integration's line, so a new sign-in follows a revocation.
 - An OAuth app in Google's Testing publishing status gets refresh tokens that expire after seven days, so a new sign-in is needed that often until the app is published.
