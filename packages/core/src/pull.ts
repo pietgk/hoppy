@@ -12,7 +12,8 @@ const accepted = (intake: NewIntake) => ({
   id: intake.id,
   dedupeKey: intake.dedupeKey,
   firstSeenAt: intake.firstSeenAt,
-  kind: intake.sourceType,
+  kind: intake.kind.trim() === "" ? intake.sourceType : intake.kind,
+  origin: { sourceType: intake.sourceType, externalId: intake.externalId },
   title: (intake.title ?? "").trim() === "" ? neutralTitle : (intake.title ?? ""),
   summary: intake.summary ?? "",
 });

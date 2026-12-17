@@ -13,6 +13,7 @@ const example = {
   dedupeKey: "gmail\u001fexamplemessage1",
   firstSeenAt: "2024-01-01T00:00:00.000Z",
   kind: "gmail",
+  origin: { sourceType: "gmail", externalId: "examplemessage1" },
   title: "Application received — Example Co",
   summary: "Thanks for applying to Example Co",
 };
@@ -65,6 +66,22 @@ const placeIn = (cardId: string, column: string) =>
       yield* store.moveCard({ cardId, columnId: column, actor: "setup" });
     }
   });
+
+it.effect("a job alert keeps its kind, and its log and origin still name Gmail as the source", () =>
+  Effect.gen(function* () {
+    const store = yield* BoardStore;
+    yield* store.acceptIntake({ ...example, kind: "job-alert" });
+    const card = (yield* store.listBoard()).cards[0];
+    assert.ok(card);
+    assert.equal(card.kind, "job-alert");
+    const detail = yield* store.getCard(card.id);
+    assert.deepStrictEqual(detail.origin, { sourceType: "gmail", externalId: "examplemessage1" });
+    assert.deepStrictEqual(JSON.parse(detail.events[0]?.payload ?? ""), {
+      sourceType: "gmail",
+      firstSeenAt: example.firstSeenAt,
+    });
+  }).pipe(Effect.provide(layer)),
+);
 
 it.effect(
   "an accepted intake is one item, one card in New and its fetched, deduped and received events",

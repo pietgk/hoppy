@@ -148,7 +148,9 @@ export const IntakeHandlerLive = Layer.effect(
       Effect.gen(function* () {
         const source = yield* sources.get(row.type).pipe(Effect.option);
         const fields =
-          source._tag === "Some" ? source.value.describe(row.payload) : { title: "", summary: "" };
+          source._tag === "Some"
+            ? source.value.describe(row.payload)
+            : { kind: row.type, title: "", summary: "" };
         return {
           id: row.id,
           dedupeKey: row.dedupe_key,

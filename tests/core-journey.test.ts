@@ -4,30 +4,13 @@ import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { Board } from "@hoppy/shared";
-import { Effect, Layer, Schedule, Schema } from "effect";
-import { McpClient, McpProtocol } from "effect/ai";
-import { ChildProcess } from "effect/process";
+import { Effect, Schedule, Schema } from "effect";
+import { McpClient } from "effect/ai";
+import { call, coreClient, stdioClient } from "./mcp-client.ts";
 
-const workspaceRoot = fileURLToPath(new URL("..", import.meta.url));
-const coreEntry = fileURLToPath(new URL("../packages/core/dist/main.js", import.meta.url));
 const fakeIntake = fileURLToPath(new URL("./fake-intake-server.ts", import.meta.url));
-
-const stdioClient = (entry: string, env: Record<string, string>) =>
-  McpClient.layerStdio({
-    name: "journey",
-    version: "0.0.0",
-    protocol: McpProtocol.v2025_11_25,
-    command: ChildProcess.make(process.execPath, ["--no-warnings", entry], {
-      cwd: workspaceRoot,
-      env,
-      extendEnv: true,
-    }),
-  }).pipe(Layer.provide(NodeServices.layer));
-
-const coreClient = (env: Record<string, string>) => stdioClient(coreEntry, env);
 
 const Event = Schema.Struct({ type: Schema.String, actor: Schema.String });
 const CardDetail = Schema.Struct({
@@ -39,16 +22,9 @@ const CardDetail = Schema.Struct({
       summary: Schema.String,
     }),
   ),
+  origin: Schema.NullOr(Schema.Struct({ sourceType: Schema.String, externalId: Schema.String })),
   events: Schema.Array(Event),
 });
-
-const call = <S extends Schema.Top>(name: string, schema: S, args: Record<string, unknown>) =>
-  Effect.gen(function* () {
-    const mcp = yield* McpClient.McpClient;
-    const tool = (yield* mcp.listTools()).find((candidate) => candidate.name === name);
-    assert.ok(tool, `MCP server is missing ${name}`);
-    return yield* mcp.callTool({ tool, schema, arguments: args });
-  });
 
 /** list_board starts the pull in the background, so a card shows on a later read. */
 const boardWithCard = Effect.gen(function* () {
@@ -112,9 +88,15 @@ it.live(
         assert.ok(card);
         assert.equal(card.title, "Application received — Example Co");
         assert.equal(card.columnId, "col_new");
+        assert.equal(card.kind, "gmail");
 
         const detail = yield* call("get_card", CardDetail, { cardId: card.id });
         assert.equal(detail.intakeItem?.intakeStatus, "new");
+        // get_card says which message the card came from, so a reader can open the whole mail.
+        assert.deepStrictEqual(detail.origin, {
+          sourceType: "gmail",
+          externalId: "examplemessage1",
+        });
         assert.equal(detail.intakeItem?.summary, "Thanks for applying to Example Co");
         assert.deepStrictEqual(
           detail.events.map((event) => [event.type, event.actor]),

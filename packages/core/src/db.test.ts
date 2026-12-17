@@ -363,6 +363,7 @@ it.effect("0002 upgrades a version-1 core.db, keeps its rows and drops the dispa
       { migrationId: 1, name: "initial" },
       { migrationId: 2, name: "intake_ref_unique" },
       { migrationId: 3, name: "writeback_keys" },
+      { migrationId: 4, name: "item_origin" },
     ]);
     assert.deepStrictEqual(yield* tableNames(filename), [
       "board_card",
@@ -390,6 +391,8 @@ it.effect("0002 upgrades a version-1 core.db, keeps its rows and drops the dispa
       "intake_status",
       "created_at",
       "updated_at",
+      "origin_type",
+      "origin_id",
     ]);
     assert.deepStrictEqual(after.counts, { items: 2, cards: 2, events: 2, columns: 3 });
 

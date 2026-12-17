@@ -29,3 +29,5 @@ Hoppy core pulls undelivered canonical intakes and acknowledges them by id. See 
 ## Next
 
 Intake dispatch to applylin, plus the LinkedIn intake source.
+
+Amended by [ADR 0014](0014-job-alerts-on-the-board.md): LinkedIn and job-site alerts arrive as mail from the user's job-alert senders, tagged `job-alert` through the Gmail source, and a crewmate started each morning by an Infinitary rule takes them on from the board. A separate LinkedIn intake source is not planned.

@@ -16,6 +16,7 @@ import {
 import { Headers, HttpClient, HttpClientRequest } from "effect/http";
 import type { HttpClientError } from "effect/http/HttpClientError";
 import { gmailCredentials } from "./gmail-config.ts";
+import { jobAlertQuery, matchesJobAlertSender } from "./job-alert.ts";
 
 /**
  * Fixed failure text. Credential values, mailbox addresses, and message
@@ -152,6 +153,8 @@ export const GmailMessage = Schema.Struct({
   from: Schema.String,
   snippet: Schema.String,
   internalDate: Schema.String,
+  /** True when the sender is one of the job-alert senders (ADR 0014). Absent otherwise and in rows stored before. */
+  jobAlert: Schema.optional(Schema.Boolean),
 });
 export type GmailMessage = typeof GmailMessage.Type;
 
@@ -168,6 +171,14 @@ export interface GmailFetchInput {
   readonly cursor: string | null;
   /** Message ids already stored. A history relist does not call messages.get for these. */
   readonly knownIds: ReadonlyArray<string>;
+  /**
+   * When set, mail from these senders on or after `after` (`YYYY/MM/DD`) is fetched as well,
+   * with or without the label. Message ids already fetched through the label are not repeated.
+   */
+  readonly alerts: {
+    readonly senders: ReadonlyArray<string>;
+    readonly after: string;
+  } | null;
 }
 
 export interface GmailAddLabelInput {
@@ -549,13 +560,11 @@ const addLabel = (
     );
   });
 
-const listMessageIds = (client: HttpClient.HttpClient, labelId: string) =>
+/** Ids of the messages a list request matches, `selector` being its `labelIds` or `q` parameter. */
+const listMessageIds = (client: HttpClient.HttpClient, selector: readonly [string, string]) =>
   Effect.gen(function* () {
     const pages = yield* paginate((pageToken) => {
-      const params: Query = [
-        ["labelIds", labelId],
-        ["maxResults", "100"],
-      ];
+      const params: Query = [selector, ["maxResults", "100"]];
       if (pageToken !== null) params.push(["pageToken", pageToken]);
       return gmailGet(client, "/messages", params, MessageList, requestFailed()).pipe(
         Effect.map((body) => ({ value: body.messages ?? [], nextPageToken: body.nextPageToken })),
@@ -605,7 +614,17 @@ const listHistory = (client: HttpClient.HttpClient, labelId: string, cursor: str
     return { ids: [...ids], cursor: nextCursor };
   });
 
-const readMessage = (client: HttpClient.HttpClient, labelId: string, label: string, id: string) =>
+/**
+ * Reads one message's subject and sender. With a `labelId`, a message without that label is
+ * skipped. Without one, as for a search hit, a message whose sender is not in `senders` is
+ * skipped, because Gmail's `from:` also matches display names and longer addresses.
+ */
+const readMessage = (
+  client: HttpClient.HttpClient,
+  scope: { readonly labelId: string | null; readonly label: string },
+  senders: ReadonlyArray<string>,
+  id: string,
+) =>
   Effect.gen(function* () {
     const body = yield* gmailGet(
       client,
@@ -619,17 +638,27 @@ const readMessage = (client: HttpClient.HttpClient, labelId: string, label: stri
       new GmailMessageNotFound(),
     ).pipe(Effect.catchTag("GmailMessageNotFound", () => Effect.succeed(null)));
     if (body === null) return null;
-    if (body.labelIds !== undefined && !body.labelIds.includes(labelId)) return null;
+    if (
+      scope.labelId !== null &&
+      body.labelIds !== undefined &&
+      !body.labelIds.includes(scope.labelId)
+    ) {
+      return null;
+    }
     const headers = body.payload?.headers;
+    const from = headerValue(headers, "from");
+    const jobAlert = matchesJobAlertSender(from, senders);
+    if (scope.labelId === null && !jobAlert) return null;
     return {
       id: body.id,
       threadId: body.threadId,
       historyId: body.historyId,
-      label,
+      label: scope.label,
       subject: headerValue(headers, "subject"),
-      from: headerValue(headers, "from"),
+      from,
       snippet: body.snippet ?? "",
       internalDate: body.internalDate ?? "",
+      ...(jobAlert ? { jobAlert } : {}),
     };
   });
 
@@ -637,15 +666,15 @@ const messageConcurrency = 4;
 
 const readMessages = (
   client: HttpClient.HttpClient,
-  labelId: string,
-  label: string,
+  scope: { readonly labelId: string | null; readonly label: string },
+  senders: ReadonlyArray<string>,
   ids: ReadonlyArray<string>,
   knownIds: ReadonlyArray<string>,
 ) =>
   Effect.gen(function* () {
     const known = new Set(knownIds);
     const pending = ids.filter((id) => !known.has(id));
-    const loaded = yield* Effect.forEach(pending, (id) => readMessage(client, labelId, label, id), {
+    const loaded = yield* Effect.forEach(pending, (id) => readMessage(client, scope, senders, id), {
       concurrency: messageConcurrency,
     });
     const messages: Array<GmailMessage> = [];
@@ -659,13 +688,25 @@ const listLabel = (
   client: HttpClient.HttpClient,
   labelId: string,
   label: string,
+  senders: ReadonlyArray<string>,
   knownIds: ReadonlyArray<string>,
 ) =>
   Effect.gen(function* () {
     const profile = yield* gmailGet(client, "/profile", [], Profile, requestFailed());
-    const ids = yield* listMessageIds(client, labelId);
-    const messages = yield* readMessages(client, labelId, label, ids, knownIds);
+    const ids = yield* listMessageIds(client, ["labelIds", labelId]);
+    const messages = yield* readMessages(client, { labelId, label }, senders, ids, knownIds);
     return { messages, cursor: profile.historyId, notice: null };
+  });
+
+/** Job-alert mail from the senders since the floor, minus the ids the label fetch already has. */
+const searchAlerts = (
+  client: HttpClient.HttpClient,
+  alerts: NonNullable<GmailFetchInput["alerts"]>,
+  skipIds: ReadonlyArray<string>,
+) =>
+  Effect.gen(function* () {
+    const ids = yield* listMessageIds(client, ["q", jobAlertQuery(alerts.senders, alerts.after)]);
+    return yield* readMessages(client, { labelId: null, label: "" }, alerts.senders, ids, skipIds);
   });
 
 const fetchLabeled = (
@@ -683,22 +724,35 @@ const fetchLabeled = (
       HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
     );
     const labelId = yield* findLabelId(client, input.label);
+    const senders = input.alerts?.senders ?? [];
     const cursor = input.cursor?.trim() ?? "";
-    if (cursor === "") {
-      return yield* listLabel(client, labelId, input.label, input.knownIds);
-    }
-    return yield* listHistory(client, labelId, cursor).pipe(
-      Effect.flatMap((history) =>
-        readMessages(client, labelId, input.label, history.ids, input.knownIds).pipe(
-          Effect.map((messages) => ({ messages, cursor: history.cursor, notice: null })),
-        ),
-      ),
-      Effect.catchTag("GmailHistoryExpired", () =>
-        listLabel(client, labelId, input.label, input.knownIds).pipe(
-          Effect.map((page) => ({ ...page, notice: gmailAccessMessages.historyRelisted })),
-        ),
-      ),
-    );
+    const labeled =
+      cursor === ""
+        ? yield* listLabel(client, labelId, input.label, senders, input.knownIds)
+        : yield* listHistory(client, labelId, cursor).pipe(
+            Effect.flatMap((history) =>
+              readMessages(
+                client,
+                { labelId, label: input.label },
+                senders,
+                history.ids,
+                input.knownIds,
+              ).pipe(
+                Effect.map((messages) => ({ messages, cursor: history.cursor, notice: null })),
+              ),
+            ),
+            Effect.catchTag("GmailHistoryExpired", () =>
+              listLabel(client, labelId, input.label, senders, input.knownIds).pipe(
+                Effect.map((page) => ({ ...page, notice: gmailAccessMessages.historyRelisted })),
+              ),
+            ),
+          );
+    if (input.alerts === null) return labeled;
+    const found = yield* searchAlerts(client, input.alerts, [
+      ...input.knownIds,
+      ...labeled.messages.map((message) => message.id),
+    ]);
+    return { ...labeled, messages: byId([...labeled.messages, ...found]) };
   });
 
 /** Live Gmail API. The access token is cached; the refresh token is not stored. */

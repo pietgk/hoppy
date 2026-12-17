@@ -4,6 +4,7 @@ import {
   BoardColumn,
   IntakeEvent,
   IntakeItem,
+  IntakeOrigin,
   InvalidStatusTransition,
   transitionStatus,
 } from "@hoppy/shared";
@@ -46,10 +47,14 @@ export type MoveCardRequest = typeof MoveCardRequest.Type;
 
 export const GetCardRequest = Schema.Struct({ cardId: Schema.String });
 
-/** A card with the intake item it stands for and that item's log, oldest first. */
+/**
+ * A card with the intake item it stands for, where that item came from, and its log, oldest
+ * first. `origin` is null for a standalone card and for an item accepted before core kept it.
+ */
 export const CardDetail = Schema.Struct({
   card: BoardCard,
   intakeItem: Schema.NullOr(IntakeItem),
+  origin: Schema.NullOr(IntakeOrigin),
   events: Schema.Array(IntakeEvent),
 });
 export type CardDetail = typeof CardDetail.Type;
@@ -73,6 +78,7 @@ export interface AcceptedIntake {
   readonly dedupeKey: string;
   readonly firstSeenAt: string;
   readonly kind: string;
+  readonly origin: IntakeOrigin;
   readonly title: string;
   readonly summary: string;
 }
@@ -85,6 +91,10 @@ export const fetchedActor = "hoppy-intake";
 const Empty = Schema.Struct({});
 const CardIdRow = Schema.Struct({ cardId: Schema.String });
 const ItemStatusRow = Schema.Struct({ intakeStatus: IntakeItem.fields.intakeStatus });
+const OriginRow = Schema.Struct({
+  sourceType: Schema.NullOr(Schema.String),
+  externalId: Schema.NullOr(Schema.String),
+});
 const RankRow = Schema.Struct({ next: Schema.Number });
 const IdRequest = Schema.Struct({ id: Schema.String });
 
@@ -143,6 +153,10 @@ export const BoardStoreLive = Layer.effect(
         intake_item_id AS intakeItemId,
         column_id AS columnId,
         rank,
+        COALESCE(
+          (SELECT kind FROM intake_item WHERE intake_item.id = board_card.intake_item_id),
+          'card'
+        ) AS kind,
         title,
         updated_at AS updatedAt
       FROM board_card
@@ -170,6 +184,14 @@ export const BoardStoreLive = Layer.effect(
           intake_status AS intakeStatus,
           created_at AS createdAt,
           updated_at AS updatedAt
+        FROM intake_item WHERE id = ${request.id}
+      `,
+    });
+    const originById = SqlSchema.findAll({
+      Request: IdRequest,
+      Result: OriginRow,
+      execute: (request) => sql`
+        SELECT origin_type AS sourceType, origin_id AS externalId
         FROM intake_item WHERE id = ${request.id}
       `,
     });
@@ -214,10 +236,15 @@ export const BoardStoreLive = Layer.effect(
 
     const detail = (card: typeof BoardCard.Type) =>
       Effect.gen(function* () {
-        if (card.intakeItemId === null) return { card, intakeItem: null, events: [] };
+        if (card.intakeItemId === null) return { card, intakeItem: null, origin: null, events: [] };
         const items = yield* itemById({ id: card.intakeItemId });
+        const stored = (yield* originById({ id: card.intakeItemId }))[0];
+        const origin =
+          stored?.sourceType != null && stored.externalId != null
+            ? { sourceType: stored.sourceType, externalId: stored.externalId }
+            : null;
         const events = yield* eventsForItem({ id: card.intakeItemId });
-        return { card, intakeItem: items[0] ?? null, events };
+        return { card, intakeItem: items[0] ?? null, origin, events };
       });
 
     const listBoard = Effect.gen(function* () {
@@ -270,11 +297,12 @@ export const BoardStoreLive = Layer.effect(
 
     const insertItem = (itemId: string, intake: AcceptedIntake, status: string, at: string) => sql`
       INSERT INTO intake_item (
-        id, intake_ref, kind, title, summary, intake_status, created_at, updated_at
+        id, intake_ref, kind, title, summary, intake_status, created_at, updated_at,
+        origin_type, origin_id
       )
       VALUES (
         ${itemId}, ${intake.id}, ${intake.kind}, ${intake.title}, ${intake.summary},
-        ${status}, ${at}, ${at}
+        ${status}, ${at}, ${at}, ${intake.origin.sourceType}, ${intake.origin.externalId}
       )
     `;
 
@@ -297,7 +325,7 @@ export const BoardStoreLive = Layer.effect(
               INSERT INTO intake_event (id, intake_item_id, card_id, type, actor, payload, at)
               VALUES (
                 ${`evt_${yield* random.uuidV4()}`}, ${itemId}, ${cardId}, 'fetched', ${fetchedActor},
-                ${JSON.stringify({ sourceType: intake.kind, firstSeenAt: intake.firstSeenAt })}, ${at}
+                ${JSON.stringify({ sourceType: intake.origin.sourceType, firstSeenAt: intake.firstSeenAt })}, ${at}
               )
             `;
             yield* sql`

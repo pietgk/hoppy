@@ -66,6 +66,7 @@ const intakeNamed = (name: string) => ({
   dedupeKey: `gmail\u001f${name}`,
   firstSeenAt: "2024-01-01T00:00:00.000Z",
   kind: "gmail",
+  origin: { sourceType: "gmail", externalId: name },
   title: "Application received — Example Co",
   summary: "Thanks for applying to Example Co",
 });

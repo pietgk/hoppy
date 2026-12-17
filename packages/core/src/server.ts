@@ -17,13 +17,14 @@ import { WritebackRunner } from "./writeback.ts";
 
 const ListBoard = Tool.make("list_board", {
   description:
-    "List Hoppy board columns and cards, and in `intake` when the last good fetch from the mail source was and, if the latest fetch failed, the reason (credentials, access, rate-limit or persist) and since when. Starts an intake pull in the background; new cards and a changed `intake` show on a later read.",
+    "List Hoppy board columns and cards (each with its `kind`: `job-alert` for mail from a job-alert sender, otherwise its source type), and in `intake` when the last good fetch from the mail source was and, if the latest fetch failed, the reason (credentials, access, rate-limit or persist) and since when. Starts an intake pull in the background; new cards and a changed `intake` show on a later read.",
   success: BoardRead,
   failure: BoardReadError,
 }).annotate(Tool.Readonly, true);
 
 const GetCard = Tool.make("get_card", {
-  description: "Read one board card with its intake item and event log.",
+  description:
+    "Read one board card with its intake item, its `origin` (source type and the source's id for it; for Gmail the message id, to read the whole mail) and event log.",
   parameters: GetCardRequest,
   success: CardDetail,
   failure: GetCardFailure,

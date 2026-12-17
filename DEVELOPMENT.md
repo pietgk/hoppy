@@ -139,15 +139,17 @@ Every step is a row in core's append-only `intake_event` log: `fetched` and `ded
 
 Hoppy intake fetches one Gmail label into `intake.db`. With Infinitary, the client id, client secret and refresh token go on the integration's line and Infinitary keeps them in its Secrets (see Infinitary integration). `pnpm gmail:auth` mints the refresh token. Do not commit tokens or mailbox contents.
 
-| Variable              | Role                                                                           |
-| --------------------- | ------------------------------------------------------------------------------ |
-| `GMAIL_CLIENT_ID`     | OAuth client id                                                                |
-| `GMAIL_CLIENT_SECRET` | OAuth client secret                                                            |
-| `GMAIL_REFRESH_TOKEN` | Refresh token for the one Gmail account                                        |
-| `GMAIL_LABEL_IN`      | Label to fetch. Default `Hoppy/In`. Read when the intake source layer is built |
-| `GMAIL_LABEL_HANDLED` | Label that write-back applies to a handled message. Default `Hoppy/Handled`    |
+| Variable               | Role                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------- |
+| `GMAIL_CLIENT_ID`      | OAuth client id                                                                 |
+| `GMAIL_CLIENT_SECRET`  | OAuth client secret                                                             |
+| `GMAIL_REFRESH_TOKEN`  | Refresh token for the one Gmail account                                         |
+| `GMAIL_LABEL_IN`       | Label to fetch. Default `Hoppy/In`. Read when the intake source layer is built  |
+| `GMAIL_LABEL_HANDLED`  | Label that write-back applies to a handled message. Default `Hoppy/Handled`     |
+| `HOPPY_JOB_ALERT_FROM` | Job-alert senders, comma or space separated: addresses or domains. Default none |
+| `HOPPY_JOB_ALERT_DAYS` | Days back the alert search looks. Default 3, 1 to 30                            |
 
-Create the label in Gmail before the first fetch. Create a Desktop OAuth client in Google Cloud, enable the Gmail API, and add the test account under the OAuth audience. Keep the client id and client secret at hand for the sign-in and for the integration's line.
+With `HOPPY_JOB_ALERT_FROM` set, each fetch also searches for mail from those senders since the date floor and stores it as kind `job-alert`, with or without the label ([ADR 0014](docs/decisions/0014-job-alerts-on-the-board.md)). Create the label in Gmail before the first fetch. Create a Desktop OAuth client in Google Cloud, enable the Gmail API, and add the test account under the OAuth audience. Keep the client id and client secret at hand for the sign-in and for the integration's line.
 
 Run `pnpm gmail:auth` in a terminal. It takes `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET` from its environment, then from `.env`, and otherwise asks for them; the client secret is not shown as you type or paste it. It opens Google sign-in in the browser and asks for both `https://www.googleapis.com/auth/gmail.readonly` (fetch) and `https://www.googleapis.com/auth/gmail.modify` (label write-back). On a Mac it then copies `GMAIL_REFRESH_TOKEN=<token>` to the clipboard. Paste that word into the integration's line with Edit command, in place of the old `GMAIL_REFRESH_TOKEN` word. The script waits 90 seconds, then clears the clipboard if it still holds the token. It writes the token to no file and never prints the token or the client secret. Google issues a refresh token only when the consent screen is shown, so the script asks for consent every time. A token without the modify scope fetches, and its write-backs fail and show as `writeback_failed` events. An OAuth app in Google's Testing publishing status gets refresh tokens that stop working after seven days; run `pnpm gmail:auth` again when fetches fail with `invalid_grant`.
 
