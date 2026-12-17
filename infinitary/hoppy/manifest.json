@@ -1,0 +1,27 @@
+{
+  "title": "Hoppy",
+  "order": 40,
+  "integrations": [
+    {
+      "integration": "hoppy",
+      "actions": ["list_board", "get_card", "move_card"],
+      "why": "Reads Hoppy's board once a minute and moves a card between New, Needs-you and Handled when you press its button."
+    }
+  ],
+  "cards": {
+    "board": {
+      "view": "board",
+      "title": "Hoppy board",
+      "width": "full",
+      "height": "fill"
+    }
+  },
+  "header": [
+    {
+      "id": "open-board",
+      "icon": "list",
+      "label": "Open the Hoppy board",
+      "emits": "board"
+    }
+  ]
+}

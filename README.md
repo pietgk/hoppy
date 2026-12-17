@@ -4,7 +4,7 @@
 
 Hoppy is one intake inbox. Intake items arrive from pluggable intake sources. The intake handler dedupes them, tracks intake status, and can dispatch them to a configured duty bot. The Hoppy board is the main view: the user handles only what needs them.
 
-FirstMate is a separate developer-lane bot and is not part of Hoppy.
+FirstMate is the user's assistant in Infinitary and is not part of Hoppy.
 
 This repository is the public skeleton: two MCP servers, shared glossary types, an Effect UI board, and the checks around them. The [v1 milestone](docs/milestones.md) is the initial target. The Gmail intake source fetches the label `Hoppy/In` into `intake.db`, and Hoppy core pulls those intakes onto the board in New. `move_card` moves a card and logs it. Moving a card to Handled queues a write-back that sets the Gmail label `Hoppy/Handled` ([ADR 0010](docs/decisions/0010-gmail-label-write-back.md)). The board's home is Infinitary, as cards and a panel over Hoppy core's MCP tools ([ADR 0009](docs/decisions/0009-infinitary-as-hoppy-ui.md)).
 

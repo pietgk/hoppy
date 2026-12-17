@@ -22,7 +22,7 @@
 | Hoppy core        | The MCP server that owns state, logic, and SQLite persistence.                                                          |
 | Hoppy intake      | The MCP server that owns the pluggable intake sources.                                                                  |
 | Hoppy board       | The view of board columns and board cards, shown in Infinitary as a panel and cards over Hoppy core's MCP tools.        |
-| FirstMate         | The separate developer-lane bot, not part of Hoppy.                                                                     |
+| FirstMate         | The user's assistant in Infinitary, outside Hoppy. Not a developer-lane bot; no link to Hoppy core or intake.           |
 | Tabby             | The bot that tracks open tabs and work in progress and feeds Tabby intake items into Hoppy intake.                      |
 
 Code uses these names. A new term is added here in the same pull request that introduces it. See [DEVELOPMENT.md](../DEVELOPMENT.md).

@@ -7,7 +7,7 @@ flowchart LR
     INTAKE["Hoppy intake (MCP server)\nIntakeSource interface\nGmail labels · LinkedIn · job sites · Tabby · new source\nintake.db (SQLite)"]
     BOTS["Duty bots (MCP clients)\napplylin · Research bot · Calendar bot · Future duty bot"]
     CL["Other MCP clients (LLMs, tools)"]
-    FM["FirstMate (separate lane)"]
+    FM["FirstMate (outside Hoppy)"]
     AGENT["launchd"] -->|hoppy tick| CORE
     CORE -->|optional card ID dispatch| BOT["Local duty bot"]
     UI <-- "only link" --> CORE
