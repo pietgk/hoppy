@@ -62,7 +62,9 @@ Infinitary hands the values only to a program it starts, and only while it runs.
 
 When Hoppy core or Hoppy intake stops while starting, its last stderr line names the server and the reason, which Infinitary shows after "The program stopped before it answered". A database path in a folder that does not exist ends with `Hoppy core stopped: Failed to open database: unable to open database file`. Stdout carries only MCP messages.
 
-Infinitary runs a tool marked read-only without asking and asks before any other. `list_board` and `get_card` are read-only; `move_card` is a change and asks. Infinitary stops the program after 5 idle minutes, and the next call starts it again on the same database files.
+Infinitary runs a tool marked read-only without asking and asks before any other. `list_board` and `get_card` are read-only; `move_card` is a change and asks. `list_board` also answers `intake`: `lastGoodFetchAt` and, while the latest fetch fails, `failure` with a `reason` (`credentials`, `access`, `rate-limit` or `persist`) and `since` ([ADR 0013](docs/decisions/0013-intake-health-in-core.md)). It holds no mail words and is forgotten on restart. The Hoppy panel shows it as a warning: the rail line reads "Hoppy: Can't read Gmail" in warn tone, the panel gets a Gmail row, and one stack card (`gmail-warning`) names the reason, since when and the fix, such as Edit command on the `hoppy` integration for the client secret or a new token from `pnpm gmail:auth`. A good fetch clears the line and closes the card.
+
+Infinitary stops the program after 5 idle minutes, and the next call starts it again on the same database files.
 
 ## Hoppy tick
 

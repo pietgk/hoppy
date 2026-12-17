@@ -13,3 +13,12 @@ This repository's first pull request is the skeleton around that target. It does
 ## Next
 
 Intake dispatch to applylin, plus the LinkedIn intake source.
+
+## v2 — Hoppy says when it cannot read Gmail, then takes in job alerts
+
+v1 is complete: all of its issues are closed. v2 is two parts, each merged on its own:
+
+1. **Gmail health warning.** Hoppy core keeps the outcome of its last intake pull and `list_board` answers it as `intake`. The Hoppy panel shows a Gmail warning and one stack card with the reason and the fix ([ADR 0013](decisions/0013-intake-health-in-core.md)).
+2. **Job alerts on the board.** Job-alert mail from LinkedIn and Jobgether comes onto the board tagged `job-alert`. Job alerts raise no stack card as they arrive; other New items keep theirs.
+
+Each morning a crewmate in the job-search project turns the night's alerts into candidates the user picks on one Infinitary card. That hand-off runs outside this repository. Digest, saved links by mail, Tabby research and a pipeline view are not part of v2.

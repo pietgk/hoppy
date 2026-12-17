@@ -14,7 +14,8 @@ export type GmailScript =
   | "auth-forbidden"
   | "rate"
   | "server"
-  | "deleted";
+  | "deleted"
+  | "unauthorized-once";
 
 const requestText = (body: HttpBody.HttpBody): string => {
   if (body._tag === "Uint8Array") return body.text ?? new TextDecoder().decode(body.body);
@@ -113,6 +114,7 @@ export const scriptedGmail = (
   mailbox: ScriptedMailbox = newMailbox(),
 ) => {
   let labelStrikes = 0;
+  let unauthorizedSent = false;
   return Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request, url) => {
@@ -129,6 +131,11 @@ export const scriptedGmail = (
             expires_in: 3600,
           }),
         );
+      }
+      // Gmail rejects the first API request with 401, as it does for a disabled client secret's token.
+      if (script === "unauthorized-once" && !unauthorizedSent) {
+        unauthorizedSent = true;
+        return Effect.succeed(jsonResponse(request, 401, { error: { code: 401 } }));
       }
       if (request.method === "POST" && url.pathname.endsWith("/labels")) {
         const body: unknown = JSON.parse(requestText(request.body));
@@ -215,7 +222,7 @@ export const scriptedGmail = (
         );
       }
       if (url.pathname.endsWith("/messages")) {
-        if (script === "single" || script === "replay") {
+        if (script === "single" || script === "replay" || script === "unauthorized-once") {
           return Effect.succeed(
             jsonResponse(request, 200, {
               messages: [{ id: "examplemessage1", threadId: "threadexample1" }],
@@ -243,7 +250,10 @@ export const scriptedGmail = (
           }),
         );
       }
-      if (url.pathname.endsWith("/history") && script === "single") {
+      if (
+        url.pathname.endsWith("/history") &&
+        (script === "single" || script === "unauthorized-once")
+      ) {
         return Effect.succeed(jsonResponse(request, 200, { historyId: "200", history: [] }));
       }
       // Every fetch after the first reports the same message as added again, as Gmail can.

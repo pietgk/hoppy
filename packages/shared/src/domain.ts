@@ -60,6 +60,35 @@ export const Board = Schema.Struct({
 });
 export type Board = typeof Board.Type;
 
+/** Why one fetch from the source failed. Names the cause only, never message content. */
+export const IntakeFailureReason = Schema.Literals([
+  "credentials",
+  "access",
+  "rate-limit",
+  "persist",
+]);
+export type IntakeFailureReason = typeof IntakeFailureReason.Type;
+
+/**
+ * What Hoppy core knows of its last intake pull: when a fetch last worked and, if the latest
+ * one failed, why and since when. It holds no mail words. `failure` is null while the latest
+ * fetch is good or none has run yet.
+ */
+export const IntakeHealth = Schema.Struct({
+  lastGoodFetchAt: Schema.NullOr(Schema.String),
+  failure: Schema.NullOr(
+    Schema.Struct({
+      reason: IntakeFailureReason,
+      since: Schema.String,
+    }),
+  ),
+});
+export type IntakeHealth = typeof IntakeHealth.Type;
+
+/** What `list_board` answers: the board plus how the last intake pull went. */
+export const BoardRead = Schema.Struct({ ...Board.fields, intake: IntakeHealth });
+export type BoardRead = typeof BoardRead.Type;
+
 /** An agent that does the work for a dispatched intake item. */
 export const DutyBot = Schema.Struct({
   id: Schema.String,

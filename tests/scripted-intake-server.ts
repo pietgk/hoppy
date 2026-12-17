@@ -5,7 +5,7 @@ import { IntakeHandler } from "../packages/intake/src/handler.ts";
 import { IntakeTest } from "../packages/intake/src/runtime.ts";
 import { IntakeServer } from "../packages/intake/src/server.ts";
 import { withStderrLogs } from "../packages/intake/src/stderr-logger.ts";
-import { newMailbox, scriptedGmail } from "./gmail-http-script.ts";
+import { type GmailScript, newMailbox, scriptedGmail } from "./gmail-http-script.ts";
 
 const env = {
   HOPPY_INTAKE_DB_PATH: process.env.HOPPY_INTAKE_DB_PATH ?? ":memory:",
@@ -32,7 +32,9 @@ const mailbox = {
   },
 };
 const intake = IntakeTest.pipe(
-  Layer.provide(scriptedGmail([], [], "replay", mailbox)),
+  Layer.provide(
+    scriptedGmail([], [], (process.env.SCRIPTED_GMAIL_SCRIPT ?? "replay") as GmailScript, mailbox),
+  ),
   Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))),
 );
 /** The parent reads these lines to see which write-back requests Hoppy intake received. */

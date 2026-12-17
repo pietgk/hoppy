@@ -1,6 +1,8 @@
 import { fileURLToPath } from "node:url";
 import {
   AckIntakesResult,
+  fetchFailureReason,
+  IntakeFailureReason,
   IntakeList,
   ProcessWritebacksResult,
   RequestWritebackResult,
@@ -26,7 +28,11 @@ import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
 export class IntakeClientError extends Schema.TaggedError<IntakeClientError>()(
   "IntakeClientError",
-  { message: Schema.String },
+  {
+    message: Schema.String,
+    /** Why Hoppy intake's fetch failed, when it said. Absent for a failure of the connection itself. */
+    reason: Schema.optional(IntakeFailureReason),
+  },
 ) {}
 
 /**
@@ -84,6 +90,16 @@ const describe = (error: unknown): string => {
     return error.message;
   }
   return "Hoppy intake did not answer";
+};
+
+/** The reason Hoppy intake put on a failed fetch, read from the failure's text. */
+export const failureReason = (error: unknown): IntakeFailureReason | undefined => {
+  if (!McpClientError.isMcpClientError(error) || error.reason._tag !== "ToolError") return;
+  for (const block of error.reason.result.content) {
+    if (block.type !== "text") continue;
+    const reason = fetchFailureReason(block.text);
+    if (reason !== undefined) return reason;
+  }
 };
 
 interface Connection {
@@ -177,7 +193,12 @@ export const IntakeClientLive = Layer.effect(
           Effect.timeout(callTimeout),
           Effect.tapError((error) => (transportFailed(error) ? disconnect(opened) : Effect.void)),
         );
-      }).pipe(Effect.mapError((error) => new IntakeClientError({ message: describe(error) })));
+      }).pipe(
+        Effect.mapError(
+          (error) =>
+            new IntakeClientError({ message: describe(error), reason: failureReason(error) }),
+        ),
+      );
 
     const tool = (mcp: McpClient.McpClient, name: string) =>
       Effect.gen(function* () {

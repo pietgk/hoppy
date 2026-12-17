@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { type Board, HANDLED, NEEDS_YOU, NEW, readBoard } from "./board";
 
 const EVERY_MS = 60_000;
+const GMAIL_CARD = "gmail-warning";
 
 export default function Panel({ store, integrations, cards, rail }: PanelProps) {
   const [board, setBoard] = useState<Board | null>(null);
@@ -24,7 +25,12 @@ export default function Panel({ store, integrations, cards, rail }: PanelProps) 
       await store.set("board", result.board as never);
     };
     const showStored = () =>
-      void store.get("board").then((v) => alive && v && setBoard(v as unknown as Board));
+      void store.get("board").then((v) => {
+        if (!alive || !v) return;
+        // A board saved before the intake field existed has none.
+        const saved = v as unknown as Board;
+        setBoard({ ...saved, intake: saved.intake ?? { lastGoodFetchAt: null, failure: null } });
+      });
     showStored();
     void apply();
     const timer = setInterval(() => void apply(), EVERY_MS);
@@ -39,17 +45,33 @@ export default function Panel({ store, integrations, cards, rail }: PanelProps) 
 
   useEffect(() => {
     if (!board) return;
+    const failure = board.intake.failure;
     const count = (id: string) => board.cards.filter((c) => c.columnId === id).length;
     const fresh = count(NEW);
     const needs = count(NEEDS_YOU);
     rail?.summarize(
-      fresh + needs === 0
-        ? null
-        : [
-            ...(fresh ? [{ text: `${fresh} new`, strong: true }] : []),
-            ...(needs ? [{ text: `${needs} needs you` }] : []),
-          ],
+      failure
+        ? [{ line: "Can't read Gmail", lead: "Hoppy", tone: "warn" }]
+        : fresh + needs === 0
+          ? null
+          : [
+              ...(fresh ? [{ text: `${fresh} new`, strong: true }] : []),
+              ...(needs ? [{ text: `${needs} needs you` }] : []),
+            ],
     );
+    // One card names the reason and the fix, revised in place if the reason changes, and
+    // closed once a fetch works again.
+    if (failure) {
+      void cards.emit({
+        id: GMAIL_CARD,
+        view: "gmail",
+        title: "Hoppy cannot read Gmail",
+        width: "regular",
+        data: { reason: failure.reason, since: failure.since },
+      });
+    } else {
+      void cards.close(GMAIL_CARD);
+    }
     // One stack card per New item, raised once; closed when it leaves New.
     const current = new Set(board.cards.filter((c) => c.columnId === NEW).map((c) => c.id));
     for (const item of board.cards) {
@@ -79,6 +101,7 @@ export default function Panel({ store, integrations, cards, rail }: PanelProps) 
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-1)" }}>
+      {board?.intake.failure ? <Row title="Gmail" tone="warn" trailing="can't read" /> : null}
       {lines?.length ? (
         lines.map(({ col, n }) => (
           <Row

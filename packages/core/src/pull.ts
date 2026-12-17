@@ -1,5 +1,6 @@
 import { Context, Duration, Effect, Layer, Schedule, Scope, Semaphore } from "effect";
 import { BoardStore } from "./board-store.ts";
+import { IntakeHealth } from "./health.ts";
 import { IntakeClient, type NewIntake } from "./intake-client.ts";
 
 /** Fixed interval between timer pulls (ADR 0006). */
@@ -36,11 +37,15 @@ export const IntakePullLive = Layer.effect(
   Effect.gen(function* () {
     const store = yield* BoardStore;
     const client = yield* IntakeClient;
+    const health = yield* IntakeHealth;
     const scope = yield* Scope.Scope;
     const gate = yield* Semaphore.make(1);
 
     const pullOnce = Effect.gen(function* () {
-      const intakes = yield* client.listNew();
+      const intakes = yield* client
+        .listNew()
+        .pipe(Effect.tapError((error) => health.recordFailure(error.reason ?? "access")));
+      yield* health.recordGood();
       const committed: Array<string> = [];
       for (const intake of intakes) {
         const outcome = yield* store.acceptIntake(accepted(intake)).pipe(
