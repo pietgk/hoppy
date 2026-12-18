@@ -46,7 +46,10 @@ const jsonResponse = (
  * jobsmessage1 comes from a second subscribed sender, and strangermessage1 from a sender no
  * subscription names.
  */
-const alertMessages: Record<string, { from: string; labelIds: Array<string> }> = {
+const alertMessages: Record<
+  string,
+  { from: string; labelIds: Array<string>; outsideSearch?: true }
+> = {
   alertmessage1: { from: "Example Alerts <alerts@example.com>", labelIds: ["INBOX"] },
   alertmessage2: { from: "alerts@example.com.example.net", labelIds: ["INBOX"] },
   alertmessage3: { from: "alerts@example.com", labelIds: ["INBOX", "Label_1"] },
@@ -56,6 +59,12 @@ const alertMessages: Record<string, { from: string; labelIds: Array<string> }> =
     labelIds: ["INBOX", "Label_1"],
   },
   alertmessage5: { from: '"<alerts@example.com>" <other@example.net>', labelIds: ["INBOX"] },
+  // Labelled mail from the subscribed sender that is older than any search window.
+  alertmessage6: {
+    from: "alerts@example.com",
+    labelIds: ["INBOX", "Label_1"],
+    outsideSearch: true,
+  },
   jobsmessage1: { from: "Example Jobs <jobs@example.org>", labelIds: ["INBOX"] },
   strangermessage1: { from: "stranger@example.net", labelIds: ["INBOX"] },
 };
@@ -67,7 +76,10 @@ const alertMessages: Record<string, { from: string; labelIds: Array<string> }> =
 const searchResult = (query: string): Array<string> => {
   const terms = /from:\(([^)]*)\)/.exec(query)?.[1]?.split(" OR ") ?? [];
   return Object.entries(alertMessages)
-    .filter(([, mail]) => terms.some((term) => mail.from.toLowerCase().includes(term)))
+    .filter(
+      ([, mail]) =>
+        mail.outsideSearch !== true && terms.some((term) => mail.from.toLowerCase().includes(term)),
+    )
     .map(([id]) => id);
 };
 
@@ -83,6 +95,7 @@ const messageResponse = (id: string) => {
     alertmessage3: "Roles you saved at Example Co",
     alertmessage4: "Labelled mail with a spoofed name",
     alertmessage5: "Unlabelled mail with a spoofed name",
+    alertmessage6: "Older roles at Example Co",
     jobsmessage1: "New postings at Example Org",
     strangermessage1: "Unrelated newsletter",
   };
@@ -275,7 +288,7 @@ export const scriptedGmail = (
         if (script === "alerts" || script === "alerts-search-refused") {
           const found = url.searchParams.has("q")
             ? searchResult(url.searchParams.get("q") ?? "")
-            : ["examplemessage1", "alertmessage3", "alertmessage4"];
+            : ["examplemessage1", "alertmessage3", "alertmessage4", "alertmessage6"];
           return Effect.succeed(
             jsonResponse(request, 200, {
               messages: found.map((id) => ({ id, threadId: `thread-${id}` })),

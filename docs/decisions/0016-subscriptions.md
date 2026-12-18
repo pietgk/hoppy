@@ -2,7 +2,7 @@
 
 Status: accepted
 
-Supersedes the Senders section of [ADR 0014](0014-job-alerts-on-the-board.md) and changes its Fetch, Kind and Panel sections as described below. Amends the last paragraph of [ADR 0015](0015-hoppy-settings-as-arguments.md).
+Supersedes the Senders section of [ADR 0014](0014-job-alerts-on-the-board.md) and changes its Fetch, Kind and Panel sections as described below. Amends the "What stays on the line as words" paragraph of [ADR 0015](0015-hoppy-settings-as-arguments.md).
 
 ## Context
 
@@ -23,7 +23,7 @@ A subscription names senders and never a Gmail query. Entries are parsed as ADR 
 
 **Tools.** Hoppy core has `list_subscriptions` (read-only), `subscribe` (creates or replaces one consumer's subscription) and `unsubscribe`. The last two are changes, so Infinitary asks before running them. Each takes an `actor` label, as `move_card` does. Every change adds a row to `subscription_log` in `core.db` with the consumer, the action (`subscribed`, `replaced` or `unsubscribed`), the actor, the stored values and the time.
 
-**Fetch.** On each pull core passes the stored subscriptions to Hoppy intake in `list_new_intakes`. Hoppy intake reads the label as ADR 0005 describes, and runs ADR 0014's search once per subscription: `from:(senders) after:<date>`, where the date floor is that subscription's days back. With no subscription there is no search. A hit counts for a subscription only when the address in its From header is one of its senders (the re-check ADR 0014 made). Messages are deduped by Gmail message id across the label and every search, so one message is read once. Hoppy intake tags the raw intake with each subscription whose search found it and whose senders match, and a canonical intake answers those consumers as `routedTo`. A search that fails fails the whole fetch, as before.
+**Fetch.** On each pull core passes the stored subscriptions to Hoppy intake in `list_new_intakes`. Hoppy intake reads the label as ADR 0005 describes, and runs ADR 0014's search once per subscription: `from:(senders) after:<date>`, where the date floor is that subscription's days back. With no subscription there is no search. A hit counts for a subscription only when the address in its From header is one of its senders (the re-check ADR 0014 made). Messages are deduped by Gmail message id across the label and every search, so one message is read once. Hoppy intake tags every raw intake, labelled or found by a search, with each subscription whose senders match its From address, and a canonical intake answers those consumers as `routedTo`. Hoppy intake checks each sender against the same pattern before it builds a query. A search that fails fails the whole fetch, as before.
 
 A message already stored is not read again, so a new subscription routes only mail that arrives after it, and a subscription's `days` reaches back only over mail not yet stored.
 

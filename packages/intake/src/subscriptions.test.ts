@@ -80,6 +80,8 @@ it.effect(
           ["alertmessage3", "job-alert", ["applylin"], "Roles you saved at Example Co"],
           // On the label with the subscribed address only inside a quoted name: an ordinary item.
           ["alertmessage4", "gmail", [], "Labelled mail with a spoofed name"],
+          // On the label and older than the search window, but from the subscribed address.
+          ["alertmessage6", "job-alert", ["applylin"], "Older roles at Example Co"],
           ["examplemessage1", "gmail", [], "Application received — Example Co"],
         ],
       );
@@ -88,6 +90,7 @@ it.effect(
         "alertmessage1",
         "alertmessage3",
         "alertmessage4",
+        "alertmessage6",
         "examplemessage1",
       ]);
       assert.deepStrictEqual(searches(urls), ["from:(alerts@example.com) after:2024/01/07"]);
@@ -115,7 +118,9 @@ it.effect(
           ["alertmessage1", "job-alert", ["applylin", "zeta"]],
           ["alertmessage3", "job-alert", ["applylin", "zeta"]],
           ["alertmessage4", "gmail", []],
-          ["examplemessage1", "gmail", []],
+          ["alertmessage6", "job-alert", ["applylin", "zeta"]],
+          // The domain subscription matches every example.com sender, labelled or not.
+          ["examplemessage1", "digest", ["zeta"]],
           ["jobsmessage1", "posting", ["jobs"]],
         ],
       );
@@ -140,6 +145,7 @@ it.effect("mail from a sender no subscription names is never read or stored", ()
       [
         ["alertmessage3", []],
         ["alertmessage4", []],
+        ["alertmessage6", []],
         ["examplemessage1", []],
         ["jobsmessage1", ["jobs"]],
       ],
@@ -151,6 +157,7 @@ it.effect("mail from a sender no subscription names is never read or stored", ()
     assert.deepStrictEqual(yield* storedIds, [
       "alertmessage3",
       "alertmessage4",
+      "alertmessage6",
       "examplemessage1",
       "jobsmessage1",
     ]);
@@ -168,6 +175,7 @@ it.effect(
         [
           ["alertmessage3", "gmail", []],
           ["alertmessage4", "gmail", []],
+          ["alertmessage6", "gmail", []],
           ["examplemessage1", "gmail", []],
         ],
       );
@@ -188,10 +196,10 @@ it.effect("a later fetch does not store an alert again", () => {
   const urls: Array<string> = [];
   return Effect.gen(function* () {
     const gmail = yield* (yield* IntakeSources).get("gmail");
-    assert.equal((yield* gmail.fetchNew(null, [applylin])).length, 4);
+    assert.equal((yield* gmail.fetchNew(null, [applylin])).length, 5);
     const before = yield* cursor;
     assert.deepStrictEqual(yield* gmail.fetchNew(before, [applylin]), []);
-    assert.equal((yield* storedIds).length, 4);
+    assert.equal((yield* storedIds).length, 5);
     assert.equal(searches(urls).length, 2);
   }).pipe(Effect.provide(withIntake("alerts", {}, urls)));
 });

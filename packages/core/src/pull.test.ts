@@ -233,3 +233,38 @@ it.effect("a pull passes the subscriptions on and saves each card's routes", () 
     }),
   ),
 );
+
+// Intent (ADR 0016): a subscription changed on a running core is what the next pull searches
+// for, with no restart and no edit of the integration's line.
+it.effect("a changed subscription is the next pull's search without a restart", () =>
+  withPull((intake) =>
+    Effect.gen(function* () {
+      const pull = yield* IntakePull;
+      const subscriptions = yield* SubscriptionStore;
+      const pullOnce = Effect.gen(function* () {
+        const running = yield* Effect.forkChild(pull.pullNow());
+        yield* Deferred.succeed(yield* Queue.take(intake.calls), []);
+        yield* Fiber.join(running);
+      });
+      yield* subscriptions.subscribe({
+        consumer: "applylin",
+        senders: ["alerts@example.com"],
+        actor: "test",
+      });
+      yield* pullOnce;
+      yield* subscriptions.subscribe({
+        consumer: "applylin",
+        senders: ["jobs@example.org"],
+        days: 7,
+        actor: "test",
+      });
+      yield* pullOnce;
+      yield* subscriptions.unsubscribe({ consumer: "applylin", actor: "test" });
+      yield* pullOnce;
+      assert.deepStrictEqual(
+        intake.asked.map((asked) => asked.map(({ senders, days }) => [senders, days])),
+        [[[["alerts@example.com"], 3]], [[["jobs@example.org"], 7]], []],
+      );
+    }),
+  ),
+);

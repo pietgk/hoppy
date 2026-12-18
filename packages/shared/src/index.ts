@@ -67,6 +67,7 @@ export {
   SubscriptionDays,
   SubscriptionKind,
   SubscriptionQuery,
+  SubscriptionSender,
 } from "./subscription.ts";
 export {
   canTransition,
