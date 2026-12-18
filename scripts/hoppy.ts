@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 const help = `Usage: hoppy tick|launchd [--dir DIR]
   tick      Ask the running Hoppy integration to fetch, write back and dispatch.
   launchd   Print a per-user LaunchAgent plist without secrets.
-DIR must match the integration's private HOPPY_TICK_DIR (default ~/.hoppy).`;
+DIR must match the integration's private --tick-dir (default ~/.hoppy).`;
 
 const xml = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -31,7 +31,7 @@ const main = () => {
   const path = join(dir, "tick.sock");
   if (Buffer.byteLength(path) > 103) {
     process.exitCode = 2;
-    return console.error("Choose a shorter HOPPY_TICK_DIR.");
+    return console.error("Choose a shorter tick directory.");
   }
   if (command === "launchd") {
     const args = [
@@ -68,7 +68,7 @@ const main = () => {
     console.error(
       reply === "failed"
         ? "Hoppy tick failed. Check the integration log."
-        : "No reply. Check Infinitary, the Hoppy listening rule and HOPPY_TICK_DIR.",
+        : "No reply. Check Infinitary, the Hoppy listening rule and --tick-dir.",
     );
   });
 };

@@ -17,7 +17,7 @@ const FIX: Record<Reason, string> = {
   "rate-limit":
     "Nothing to do. Hoppy asks again every minute and this card closes after a good fetch.",
   persist:
-    "Check that the HOPPY_INTAKE_DB_PATH folder in the hoppy integration's command exists and has free space.",
+    "Check that the --data folder in the hoppy integration's command exists and has free space. The Settings card shows the folder Hoppy uses.",
 };
 
 export default function Gmail({ card }: PanelProps) {

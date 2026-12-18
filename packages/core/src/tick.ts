@@ -101,7 +101,7 @@ export const TickListener = Layer.effectDiscard(
     );
     const failure = new TickListenerError({
       message:
-        "Cannot start Hoppy tick. Check HOPPY_TICK_DIR permissions, length and running instances.",
+        "Cannot start Hoppy tick. Check the tick directory's permissions, length and running instances.",
     });
     // Finish each bind before scope shutdown closes the server, even if a waiting core is discarded.
     const attempt = Effect.tryPromise({

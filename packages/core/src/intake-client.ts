@@ -4,6 +4,8 @@ import {
   fetchFailureReason,
   IntakeFailureReason,
   IntakeList,
+  intakeArguments,
+  Launch,
   ProcessWritebacksResult,
   RequestWritebackResult,
   type WritebackState,
@@ -150,6 +152,8 @@ export const IntakeClientLive = Layer.effect(
   IntakeClient,
   Effect.gen(function* () {
     const entry = yield* IntakeEntryConfig;
+    // The intake child inherits core's environment; arguments are not inherited, so pass them on.
+    const forwarded = intakeArguments((yield* Launch).args);
     const spawner = yield* ChildProcessSpawner;
     const connection = yield* Ref.make(Option.none<Connection>());
     /** Pull and write-back share this client, so two first calls must not both start a child. */
@@ -160,7 +164,7 @@ export const IntakeClientLive = Layer.effect(
       version: "0.0.0",
       protocol: McpProtocol.v2025_11_25,
       timeout: callTimeout,
-      command: ChildProcess.make(process.execPath, ["--no-warnings", entry]),
+      command: ChildProcess.make(process.execPath, ["--no-warnings", entry, ...forwarded]),
     }).pipe(Layer.provide(Layer.succeed(ChildProcessSpawner, spawner)));
 
     const connect = opening.withPermits(1)(

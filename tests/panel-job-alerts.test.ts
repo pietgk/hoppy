@@ -4,6 +4,7 @@ import {
   newItemsToRaise,
   newJobAlerts,
   parseBoard,
+  parseSettings,
   railSummary,
 } from "../infinitary/hoppy/model.ts";
 
@@ -76,5 +77,33 @@ describe("job alerts in the Hoppy panel", () => {
     assert.ok(board);
     assert.equal(newItemsToRaise(board).length, 2);
     assert.equal(newJobAlerts(board), 0);
+  });
+});
+
+// Intent (HOPP-39 part 1): the Settings card lists each setting with where it came from, and a
+// Gmail key by name only.
+describe("settings in the Hoppy panel", () => {
+  it("reads get_settings' answer and keeps no key value", () => {
+    const settings = parseSettings(
+      JSON.stringify({
+        settings: [
+          { name: "label in", flag: "--label-in", value: "Jobs/In", source: "argument" },
+          { name: "duty bot", flag: "--duty-bot", value: "", source: "default" },
+        ],
+        gmailKeys: [{ name: "GMAIL_CLIENT_ID", present: true }],
+      }),
+    );
+    assert.deepStrictEqual(settings?.settings[0], {
+      name: "label in",
+      flag: "--label-in",
+      value: "Jobs/In",
+      source: "argument",
+    });
+    assert.deepStrictEqual(settings?.gmailKeys, [{ name: "GMAIL_CLIENT_ID", present: true }]);
+  });
+
+  it("is not a settings answer when the fields are missing", () => {
+    assert.equal(parseSettings("{}"), null);
+    assert.equal(parseSettings("not json"), null);
   });
 });

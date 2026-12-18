@@ -19,6 +19,8 @@ import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 
 const spawnLog = process.env.FAKE_INTAKE_SPAWN_LOG;
 if (spawnLog !== undefined) appendFileSync(spawnLog, "started\n");
+const argvLog = process.env.FAKE_INTAKE_ARGV_LOG;
+if (argvLog !== undefined) appendFileSync(argvLog, `${JSON.stringify(process.argv.slice(2))}\n`);
 
 const example = {
   id: "gmail_examplemessage1",

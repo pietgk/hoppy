@@ -97,3 +97,37 @@ export function railSummary(board: Board): RailLine[] | null {
     ...(alerts ? [{ text: `${alerts} job ${alerts === 1 ? "alert" : "alerts"}` }] : []),
   ];
 }
+
+export type SettingSource = "argument" | "line word" | "default";
+export type Setting = { name: string; flag: string; value: string; source: SettingSource };
+export type Settings = { settings: Setting[]; gmailKeys: { name: string; present: boolean }[] };
+const SOURCES: readonly string[] = ["argument", "line word", "default"];
+
+/** Parses get_settings' text defensively; null when it is not a settings answer. */
+export function parseSettings(text: string): Settings | null {
+  try {
+    const raw = JSON.parse(text) as { settings?: unknown; gmailKeys?: unknown };
+    if (!Array.isArray(raw.settings) || !Array.isArray(raw.gmailKeys)) return null;
+    return {
+      settings: raw.settings.map((s: Record<string, unknown>) => ({
+        name: str(s.name),
+        flag: str(s.flag),
+        value: str(s.value),
+        source: (SOURCES.includes(str(s.source)) ? s.source : "default") as SettingSource,
+      })),
+      gmailKeys: raw.gmailKeys.map((k: Record<string, unknown>) => ({
+        name: str(k.name),
+        present: k.present === true,
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** How the card words where a setting came from. */
+export const SOURCE_WORDS: Record<SettingSource, string> = {
+  argument: "argument on the line",
+  "line word": "NAME=value word on the line",
+  default: "default",
+};

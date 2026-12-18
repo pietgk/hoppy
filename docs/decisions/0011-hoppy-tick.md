@@ -4,6 +4,8 @@ Status: proposed
 
 Amends [ADR 0003](0003-v1-milestone.md) for a single opt-in dispatch target and extends [ADR 0010](0010-gmail-label-write-back.md) with an alternative schedule.
 
+The names `HOPPY_TICK_DIR` and `HOPPY_DUTY_BOT` below are the older environment form; [ADR 0015](0015-hoppy-settings-as-arguments.md) makes `--tick-dir` and `--duty-bot` the arguments that win over them.
+
 ## Decision
 
 Infinitary Secrets remains the only credential store for scheduled work. Only the Hoppy core integration that Infinitary starts receives the Gmail settings. Hoppy intake inherits them and uses its existing Effect configuration. A separate LaunchAgent cannot read those secrets. A full quit therefore pauses processing; closing the board or leaving the app running in the background does not.

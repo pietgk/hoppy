@@ -1,6 +1,6 @@
 // Shared by the panel and its cards: the two calls made on Hoppy core.
 import type { PanelIntegrations } from "@infinitary/contracts";
-import { type Board, CONNECTION, parseBoard } from "./model";
+import { type Board, CONNECTION, parseBoard, parseSettings, type Settings } from "./model";
 
 export * from "./model";
 
@@ -28,4 +28,15 @@ export async function moveCard(
   });
   if (moved.refused) return { ok: false, text: moved.text };
   return readBoard(integrations);
+}
+
+export type SettingsResult = { ok: true; settings: Settings } | { ok: false; text: string };
+
+export async function readSettings(integrations: PanelIntegrations): Promise<SettingsResult> {
+  const answer = await integrations.call(CONNECTION, "get_settings", {});
+  if (answer.refused) return { ok: false, text: answer.text };
+  const settings = parseSettings(answer.text);
+  return settings
+    ? { ok: true, settings }
+    : { ok: false, text: "Hoppy answered something that is not its settings." };
 }

@@ -68,6 +68,7 @@ it.live(
         const listed = yield* mcp.listTools();
         assert.deepStrictEqual(listed.map((tool) => tool.name).sort(), [
           "get_card",
+          "get_settings",
           "list_board",
           "move_card",
         ]);
@@ -76,6 +77,7 @@ it.live(
           listed.map((tool) => [tool.name, tool.annotations?.readOnlyHint]).sort(),
           [
             ["get_card", true],
+            ["get_settings", true],
             ["list_board", true],
             ["move_card", false],
           ],
