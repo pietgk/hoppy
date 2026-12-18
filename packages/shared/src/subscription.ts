@@ -33,6 +33,9 @@ export const defaultSubscriptionDays = 3;
 export const defaultSubscriptionKind = "job-alert";
 export const maxSubscriptionSenders = 20;
 
+/** One parsed sender, lowercase without a leading `@`. Whoever builds the Gmail query checks it again. */
+export const SubscriptionSender = Schema.String.check(Schema.isPattern(senderPattern));
+
 const Name = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,31}$/));
 
 /** The consumer's name: lowercase letters, digits and hyphens, at most 32. */
@@ -45,7 +48,10 @@ export const SubscriptionDays = Schema.Int.check(Schema.isBetween({ minimum: 1, 
 /** What Hoppy intake needs of a subscription to search for it. */
 export const SubscriptionQuery = Schema.Struct({
   consumer: SubscriptionConsumer,
-  senders: Schema.Array(Schema.String),
+  senders: Schema.Array(SubscriptionSender).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(maxSubscriptionSenders),
+  ),
   days: SubscriptionDays,
   kind: SubscriptionKind,
 });

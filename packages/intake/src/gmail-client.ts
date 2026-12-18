@@ -154,7 +154,7 @@ export const GmailMessage = Schema.Struct({
   snippet: Schema.String,
   internalDate: Schema.String,
   /**
-   * The subscriptions whose search found the mail and whose senders match its From address, in
+   * The subscriptions whose senders match the mail's From address, in
    * consumer order (ADR 0016). Absent when none did, and in rows stored before subscriptions.
    */
   routes: Schema.optional(
@@ -181,7 +181,8 @@ export interface GmailFetchInput {
   /**
    * One Gmail search per subscription: mail from its senders on or after `after`
    * (`YYYY/MM/DD`) is fetched as well, with or without the label. A message found by several
-   * searches, or by a search and the label, is fetched once and carries every route.
+   * searches, or by a search and the label, is fetched once. Every message carries the routes
+   * of all subscriptions whose senders match its From address.
    */
   readonly subscriptions: ReadonlyArray<GmailSubscriptionSearch>;
 }
@@ -634,7 +635,7 @@ const listHistory = (client: HttpClient.HttpClient, labelId: string, cursor: str
 const readMessage = (
   client: HttpClient.HttpClient,
   scope: { readonly labelId: string | null; readonly label: string },
-  found: Found,
+  subscriptions: ReadonlyArray<GmailSubscriptionSearch>,
   id: string,
 ) =>
   Effect.gen(function* () {
@@ -659,7 +660,7 @@ const readMessage = (
     }
     const headers = body.payload?.headers;
     const from = headerValue(headers, "from");
-    const routes = routesOf(found.get(id) ?? [], from);
+    const routes = routesOf(subscriptions, from);
     if (scope.labelId === null && routes.length === 0) return null;
     return {
       id: body.id,
@@ -679,16 +680,20 @@ const messageConcurrency = 4;
 const readMessages = (
   client: HttpClient.HttpClient,
   scope: { readonly labelId: string | null; readonly label: string },
-  found: Found,
+  subscriptions: ReadonlyArray<GmailSubscriptionSearch>,
   ids: ReadonlyArray<string>,
   knownIds: ReadonlyArray<string>,
 ) =>
   Effect.gen(function* () {
     const known = new Set(knownIds);
     const pending = ids.filter((id) => !known.has(id));
-    const loaded = yield* Effect.forEach(pending, (id) => readMessage(client, scope, found, id), {
-      concurrency: messageConcurrency,
-    });
+    const loaded = yield* Effect.forEach(
+      pending,
+      (id) => readMessage(client, scope, subscriptions, id),
+      {
+        concurrency: messageConcurrency,
+      },
+    );
     const messages: Array<GmailMessage> = [];
     for (const message of loaded) {
       if (message !== null) messages.push(message);
@@ -700,41 +705,44 @@ const listLabel = (
   client: HttpClient.HttpClient,
   labelId: string,
   label: string,
-  found: Found,
+  subscriptions: ReadonlyArray<GmailSubscriptionSearch>,
   knownIds: ReadonlyArray<string>,
 ) =>
   Effect.gen(function* () {
     const profile = yield* gmailGet(client, "/profile", [], Profile, requestFailed());
     const ids = yield* listMessageIds(client, ["labelIds", labelId]);
-    const messages = yield* readMessages(client, { labelId, label }, found, ids, knownIds);
+    const messages = yield* readMessages(client, { labelId, label }, subscriptions, ids, knownIds);
     return { messages, cursor: profile.historyId, notice: null };
   });
 
-/** The subscriptions whose search returned each message id. */
-type Found = ReadonlyMap<string, ReadonlyArray<GmailSubscriptionSearch>>;
-
 /**
- * Gmail's `from:` also matches display names and longer addresses, so a hit counts for a
- * subscription only when the address in its From header is one of its senders.
+ * The subscriptions whose senders match the From address, by consumer name. Gmail's `from:`
+ * also matches display names and longer addresses, so the address is what counts. Every
+ * message is routed this way, labelled or found by a search, so a labelled mail from a
+ * subscribed sender is routed whatever the search window.
  */
-const routesOf = (searches: ReadonlyArray<GmailSubscriptionSearch>, from: string) =>
-  searches
+const routesOf = (subscriptions: ReadonlyArray<GmailSubscriptionSearch>, from: string) =>
+  subscriptions
     .filter((search) => matchesJobAlertSender(from, search.senders))
     .map((search) => ({ consumer: search.consumer, kind: search.kind }))
     .sort((a, b) => (a.consumer < b.consumer ? -1 : a.consumer > b.consumer ? 1 : 0));
 
-/** Runs each subscription's search once and records which searches returned each id. */
+/** The ids each subscription's search returns, once each. */
 const searchSubscriptions = (
   client: HttpClient.HttpClient,
   searches: ReadonlyArray<GmailSubscriptionSearch>,
 ) =>
   Effect.gen(function* () {
-    const found = new Map<string, Array<GmailSubscriptionSearch>>();
+    const ids = new Set<string>();
     for (const search of searches) {
-      const ids = yield* listMessageIds(client, ["q", jobAlertQuery(search.senders, search.after)]);
-      for (const id of ids) found.set(id, [...(found.get(id) ?? []), search]);
+      for (const id of yield* listMessageIds(client, [
+        "q",
+        jobAlertQuery(search.senders, search.after),
+      ])) {
+        ids.add(id);
+      }
     }
-    return found as Found;
+    return [...ids];
   });
 
 const fetchLabeled = (
@@ -752,18 +760,17 @@ const fetchLabeled = (
       HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
     );
     const labelId = yield* findLabelId(client, input.label);
-    // Searched first, so a label fetch can tell which subscriptions already matched a message.
-    const found = yield* searchSubscriptions(client, input.subscriptions);
+    const subscriptions = input.subscriptions;
     const cursor = input.cursor?.trim() ?? "";
     const labeled =
       cursor === ""
-        ? yield* listLabel(client, labelId, input.label, found, input.knownIds)
+        ? yield* listLabel(client, labelId, input.label, subscriptions, input.knownIds)
         : yield* listHistory(client, labelId, cursor).pipe(
             Effect.flatMap((history) =>
               readMessages(
                 client,
                 { labelId, label: input.label },
-                found,
+                subscriptions,
                 history.ids,
                 input.knownIds,
               ).pipe(
@@ -771,19 +778,17 @@ const fetchLabeled = (
               ),
             ),
             Effect.catchTag("GmailHistoryExpired", () =>
-              listLabel(client, labelId, input.label, found, input.knownIds).pipe(
+              listLabel(client, labelId, input.label, subscriptions, input.knownIds).pipe(
                 Effect.map((page) => ({ ...page, notice: gmailAccessMessages.historyRelisted })),
               ),
             ),
           );
-    if (found.size === 0) return labeled;
-    const rest = yield* readMessages(
-      client,
-      { labelId: null, label: "" },
-      found,
-      [...found.keys()],
-      [...input.knownIds, ...labeled.messages.map((message) => message.id)],
-    );
+    if (subscriptions.length === 0) return labeled;
+    const found = yield* searchSubscriptions(client, subscriptions);
+    const rest = yield* readMessages(client, { labelId: null, label: "" }, subscriptions, found, [
+      ...input.knownIds,
+      ...labeled.messages.map((message) => message.id),
+    ]);
     return { ...labeled, messages: byId([...labeled.messages, ...rest]) };
   });
 
