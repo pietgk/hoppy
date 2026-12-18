@@ -1,7 +1,8 @@
+import { once } from "node:events";
 import { lstat, mkdir, unlink } from "node:fs/promises";
 import { createConnection, createServer, type Server } from "node:net";
 import { isAbsolute, join } from "node:path";
-import { Config, Effect, Layer, Logger, Schema, Scope } from "effect";
+import { Config, Console, Effect, Layer, Logger, Schema, Scope } from "effect";
 import { Dispatch } from "./dispatch.ts";
 import { IntakePull } from "./pull.ts";
 import { WritebackRunner } from "./writeback.ts";
@@ -14,41 +15,46 @@ export class TickListenerError extends Schema.TaggedError<TickListenerError>()(
   },
 ) {}
 
-const listen = async (server: Server, dir: string) => {
+const hasCode = (error: unknown, code: string) =>
+  error instanceof Error && "code" in error && error.code === code;
+
+const listen = async (server: Server, dir: string): Promise<"ready" | "waiting" | "invalid"> => {
   const path = join(dir, "tick.sock");
   // Unix socket paths may silently truncate on macOS. Never bind outside a private directory.
-  if (!isAbsolute(dir) || Buffer.byteLength(path) > 103) return false;
+  if (!isAbsolute(dir) || Buffer.byteLength(path) > 103) return "invalid";
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const parent = await lstat(dir);
   if (!parent.isDirectory() || parent.uid !== process.getuid?.() || (parent.mode & 0o077) !== 0)
-    return false;
-  const bind = () =>
-    new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(path, () => {
-        server.off("error", reject);
-        resolve();
-      });
-    });
-  try {
-    await bind();
-  } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "EADDRINUSE")) return false;
-    // SIGKILL leaves a socket behind. Only remove a refused socket, never a live listener.
-    if (!(await lstat(path)).isSocket()) return false;
-    const stale = await new Promise<boolean>((resolve) => {
+    return "invalid";
+  for (;;) {
+    try {
+      await once(server.listen(path), "listening");
+      return "ready";
+    } catch (error) {
+      if (!hasCode(error, "EADDRINUSE")) return "invalid";
+    }
+    // The owner can exit between bind, stat and connect. A vanished path is free to try again.
+    try {
+      const existing = await lstat(path);
+      if (!existing.isSocket()) return "invalid";
       const probe = createConnection(path);
-      probe.once("connect", () => {
+      try {
+        await once(probe, "connect");
+        return "waiting";
+      } catch (error) {
+        if (hasCode(error, "ENOENT")) continue;
+        if (!hasCode(error, "ECONNREFUSED")) return "invalid";
+      } finally {
         probe.destroy();
-        resolve(false);
-      });
-      probe.once("error", (error) => resolve("code" in error && error.code === "ECONNREFUSED"));
-    });
-    if (!stale) return false;
-    await unlink(path);
-    await bind();
+      }
+      // SIGKILL can leave a refused socket. Don't remove a replacement found after the probe.
+      const current = await lstat(path);
+      if (current.dev === existing.dev && current.ino === existing.ino && current.isSocket())
+        await unlink(path);
+    } catch (error) {
+      if (!hasCode(error, "ENOENT")) return "invalid";
+    }
   }
-  return true;
 };
 
 export const TickListener = Layer.effectDiscard(
@@ -97,10 +103,29 @@ export const TickListener = Layer.effectDiscard(
       message:
         "Cannot start Hoppy tick. Check HOPPY_TICK_DIR permissions, length and running instances.",
     });
-    const ready = yield* Effect.tryPromise({
+    // Finish each bind before scope shutdown closes the server, even if a waiting core is discarded.
+    const attempt = Effect.tryPromise({
       try: () => listen(server, dir),
       catch: () => failure,
-    });
-    if (!ready) return yield* failure;
+    }).pipe(
+      Effect.flatMap((result) =>
+        result === "invalid" ? Effect.fail(failure) : Effect.succeed(result),
+      ),
+      Effect.uninterruptible,
+    );
+    if ((yield* attempt) === "ready") return;
+
+    // Edit command needs MCP before it retires the previous listener.
+    yield* Console.warn(
+      "Hoppy tick: another listener is active. Waiting for it to stop while MCP runs.",
+    );
+    yield* Effect.gen(function* () {
+      do {
+        yield* Effect.sleep("500 millis");
+      } while ((yield* attempt) === "waiting");
+    }).pipe(
+      Effect.catch((error) => Console.error(error.message)),
+      Effect.forkScoped,
+    );
   }),
 );
