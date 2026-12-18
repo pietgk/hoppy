@@ -41,6 +41,23 @@ export {
   writebackBatchSize,
 } from "./intake-tools.ts";
 export {
+  coreFlags,
+  EffectiveSetting,
+  gmailKeyNames,
+  intakeArguments,
+  intakeFlags,
+  Launch,
+  type LaunchArguments,
+  launchLayer,
+  parseSettingArguments,
+  readSettings,
+  type SettingFlag,
+  SettingSource,
+  SettingsAnswer,
+  SettingsArgumentError,
+  settingFlags,
+} from "./settings.ts";
+export {
   canTransition,
   columnForStatus,
   InvalidStatusTransition,

@@ -1,4 +1,4 @@
-import { BoardRead } from "@hoppy/shared";
+import { BoardRead, Launch, readSettings, SettingsAnswer } from "@hoppy/shared";
 import { Effect, Layer } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 import {
@@ -40,7 +40,13 @@ const MoveCard = Tool.make("move_card", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false);
 
-const CoreTools = Toolkit.make(ListBoard, GetCard, MoveCard);
+const GetSettings = Tool.make("get_settings", {
+  description:
+    "Read Hoppy's own settings: for each, its effective value and where it came from (`argument` on the integration's line, `line word` for an older NAME=value word, or `default`). Also names the three Gmail keys and whether each is set; it never returns a key's value.",
+  success: SettingsAnswer,
+}).annotate(Tool.Readonly, true);
+
+const CoreTools = Toolkit.make(ListBoard, GetCard, MoveCard, GetSettings);
 
 const handlers = Layer.unwrap(
   Effect.gen(function* () {
@@ -48,6 +54,7 @@ const handlers = Layer.unwrap(
     const pull = yield* IntakePull;
     const health = yield* IntakeHealth;
     const writeback = yield* WritebackRunner;
+    const launch = yield* Launch;
     return CoreTools.toLayer({
       list_board: () =>
         pull.request().pipe(
@@ -57,6 +64,7 @@ const handlers = Layer.unwrap(
           ),
         ),
       get_card: ({ cardId }) => store.getCard(cardId),
+      get_settings: () => Effect.provideService(readSettings, Launch, launch),
       move_card: (request) => store.moveCard(request).pipe(Effect.tap(() => writeback.request())),
     });
   }),

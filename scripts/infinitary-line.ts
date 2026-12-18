@@ -1,5 +1,6 @@
 // Run with `pnpm --silent infinitary:line [database folder]`. Prints the line to paste as Hoppy
-// core's MCP integration in Infinitary, built from this checkout's absolute paths so none is typed
+// core's MCP integration in Infinitary, with Hoppy's settings as arguments after the program,
+// built from this checkout's absolute paths so none is typed
 // by hand. Infinitary starts the program from the home folder, so a relative path would miss.
 // The database folder defaults to `local` in this checkout and is created when missing.
 import { existsSync, mkdirSync } from "node:fs";
@@ -32,12 +33,4 @@ const folder =
     : resolve(process.env.INIT_CWD ?? process.cwd(), folderArg);
 mkdirSync(folder, { recursive: true });
 
-console.log(
-  [
-    `HOPPY_CORE_DB_PATH=${word(resolve(folder, "core.db"))}`,
-    `HOPPY_INTAKE_DB_PATH=${word(resolve(folder, "intake.db"))}`,
-    "node",
-    "--no-warnings",
-    word(coreEntry),
-  ].join(" "),
-);
+console.log(["node", "--no-warnings", word(coreEntry), "--data", word(folder)].join(" "));

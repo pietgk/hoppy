@@ -2,7 +2,7 @@
 
 Status: accepted
 
-Amends [ADR 0005](0005-gmail-fetch-cursor.md).
+Amends [ADR 0005](0005-gmail-fetch-cursor.md). Amended by [ADR 0015](0015-hoppy-settings-as-arguments.md): Hoppy's own settings are also read from arguments, ahead of the environment.
 
 ## Decision
 

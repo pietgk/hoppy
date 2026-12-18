@@ -2,6 +2,8 @@
 
 Status: accepted
 
+Amended by [ADR 0015](0015-hoppy-settings-as-arguments.md): only the three Gmail keys stay `NAME=value` words on the line; Hoppy's other settings are arguments.
+
 Builds on [ADR 0009](0009-infinitary-as-hoppy-ui.md) (Hoppy core as an Infinitary integration) and [ADR 0008](0008-effect-conventions.md) (configuration through Effect `Config`).
 
 ## Decision

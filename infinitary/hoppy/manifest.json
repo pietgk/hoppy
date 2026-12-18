@@ -4,8 +4,8 @@
   "integrations": [
     {
       "integration": "hoppy",
-      "actions": ["list_board", "get_card", "move_card"],
-      "why": "Reads Hoppy's board once a minute and moves a card between New, Needs-you and Handled when you press its button."
+      "actions": ["list_board", "get_card", "move_card", "get_settings"],
+      "why": "Reads Hoppy's board once a minute, moves a card between New, Needs-you and Handled when you press its button, and reads Hoppy's settings (never a Gmail key's value) for the Settings card."
     }
   ],
   "cards": {
@@ -14,6 +14,11 @@
       "title": "Hoppy board",
       "width": "full",
       "height": "fill"
+    },
+    "settings": {
+      "view": "settings",
+      "title": "Hoppy settings",
+      "width": "regular"
     }
   },
   "header": [
@@ -22,6 +27,12 @@
       "icon": "list",
       "label": "Open the Hoppy board",
       "emits": "board"
+    },
+    {
+      "id": "open-settings",
+      "icon": "note",
+      "label": "Show Hoppy's settings",
+      "emits": "settings"
     }
   ]
 }

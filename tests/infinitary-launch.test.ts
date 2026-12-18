@@ -38,6 +38,9 @@ it.live("the printed line starts Hoppy core from a folder outside the checkout",
     const printed = spawnSync(process.execPath, [lineScript, databases], { encoding: "utf8", env });
     assert.equal(printed.status, 0, printed.stderr);
     const line = printed.stdout.trim();
+    // Hoppy's own settings are visible arguments after the program, not hidden NAME=value words.
+    assert.doesNotMatch(line, /HOPPY_/);
+    assert.match(line, / --data /);
 
     // A POSIX shell splits the words as Infinitary does, and env runs the NAME=value words and
     // program the way Infinitary starts them; exec leaves no shell between the client and core.
@@ -60,6 +63,7 @@ it.live("the printed line starts Hoppy core from a folder outside the checkout",
 
     assert.deepStrictEqual(tools.map((tool) => tool.name).sort(), [
       "get_card",
+      "get_settings",
       "list_board",
       "move_card",
     ]);

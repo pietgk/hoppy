@@ -33,11 +33,10 @@ Each server has its own database file. Build first, then start Hoppy core; it st
 
 ```bash
 pnpm exec tsc -b && mkdir -p local
-HOPPY_CORE_DB_PATH=./local/core.db HOPPY_INTAKE_DB_PATH=./local/intake.db \
-  node --no-warnings --env-file=.env packages/core/dist/main.js
+node --no-warnings --env-file=.env packages/core/dist/main.js --data ./local
 ```
 
-`--env-file=.env` reads the local `.env` as data, never as shell code, and needs Node 20.6 or later. Hoppy core reads only `HOPPY_CORE_DB_PATH`. Hoppy intake reads `HOPPY_INTAKE_DB_PATH` and the Gmail settings, which the child process inherits. With Infinitary the Gmail credentials are not in `.env` (see Infinitary integration), so a run like this one fetches no mail and records a missing-credentials fetch failure, unless the three credential variables are in its environment. `HOPPY_INTAKE_ENTRY` overrides the path to Hoppy intake's built `main.js`. A database path left unset means an in-memory database that is gone on restart. Stop and start core with the same `HOPPY_CORE_DB_PATH` to keep the board: a restart redelivers any intake whose acknowledgement was lost and creates no duplicate card.
+`--env-file=.env` reads the local `.env` as data, never as shell code, and needs Node 20.6 or later. Hoppy's own settings are arguments after the program ([ADR 0015](docs/decisions/0015-hoppy-settings-as-arguments.md)): `--data <folder>` holds `core.db` and `intake.db`, and `--tick-dir`, `--duty-bot`, `--label-in` and `--label-handled` are described below. For each, an argument wins, then the older environment word (`HOPPY_CORE_DB_PATH`, `HOPPY_INTAKE_DB_PATH`, `HOPPY_TICK_DIR`, `HOPPY_DUTY_BOT`, `GMAIL_LABEL_IN`, `GMAIL_LABEL_HANDLED`), then the default. Core passes Hoppy intake the arguments it takes; the Gmail credentials and job-alert settings reach it through the inherited environment. An unknown or mistyped argument stops startup. With Infinitary the Gmail credentials are not in `.env` (see Infinitary integration), so a run like this one fetches no mail and records a missing-credentials fetch failure, unless the three credential variables are in its environment. `HOPPY_INTAKE_ENTRY` overrides the path to Hoppy intake's built `main.js`. A database setting left unset means an in-memory database that is gone on restart. Stop and start core with the same `--data` to keep the board: a restart redelivers any intake whose acknowledgement was lost and creates no duplicate card.
 
 ## Infinitary integration
 
@@ -51,10 +50,12 @@ pnpm --silent infinitary:line
 It prints one line to paste into Infinitary. It uses this checkout's paths and its `local` folder for the databases, and creates that folder. On a Mac with the checkout in `~/hoppy` the line is:
 
 ```text
-HOPPY_CORE_DB_PATH=/Users/you/hoppy/local/core.db HOPPY_INTAKE_DB_PATH=/Users/you/hoppy/local/intake.db node --no-warnings /Users/you/hoppy/packages/core/dist/main.js
+node --no-warnings /Users/you/hoppy/packages/core/dist/main.js --data /Users/you/hoppy/local
 ```
 
-To keep the databases in another folder, name it: `pnpm --silent infinitary:line ~/hoppy-data`. The script prints nothing until the build exists, and it quotes a path that has a space. If you type the line yourself, check each path with `ls`: macOS home folders are under `/Users`, and a line that names `/User/you/...` stops with `MODULE_NOT_FOUND` because Node cannot find `main.js`.
+Hoppy's settings are arguments after the program, which Infinitary shows as written and Edit command changes like any text; it keeps each `NAME=value` word as a hidden secret and cannot remove one. A line that still has `HOPPY_CORE_DB_PATH=` and `HOPPY_INTAKE_DB_PATH=` words keeps working, and an argument wins over such a word, so the line moves to arguments the next time you edit it. The Settings card in the Hoppy panel (header button) and the read-only `get_settings` tool list each setting with where it came from: `argument`, `line word` or `default`. They name the three Gmail keys and whether each is set, never a value.
+
+`pnpm --silent infinitary:line <folder>` prints the `--data` folder you name. To keep the databases in another folder, name it: `pnpm --silent infinitary:line ~/hoppy-data`. The script prints nothing until the build exists, and it quotes a path that has a space. If you type the line yourself, check each path with `ls`: macOS home folders are under `/Users`, and a line that names `/User/you/...` stops with `MODULE_NOT_FOUND` because Node cannot find `main.js`.
 
 The Gmail credentials live in Infinitary's Secrets, not in `.env` ([ADR 0012](docs/decisions/0012-gmail-credentials-in-infinitary-secrets.md)). Put them on the same line, before `node`: `GMAIL_CLIENT_ID=<client id> GMAIL_CLIENT_SECRET=<client secret> GMAIL_REFRESH_TOKEN=<refresh token>`. Infinitary keeps each `NAME=value` word as a hidden secret for this integration, saves the line with a reference in place of the value, and hands the values to Hoppy core's environment each time it starts the program. Settings → Secrets lists them as kept for the integration. To change one, open Edit command from the integration's row in Settings → Integrations and write the new word; the other keys stay as they are. Core starts Hoppy intake itself and passes it that environment; set `HOPPY_INTAKE_ENTRY` only to override the intake `main.js`. Hoppy reads the values only through `GmailConfig` in Hoppy intake, which reads that environment.
 
@@ -62,7 +63,7 @@ Infinitary hands the values only to a program it starts, and only while it runs.
 
 When Hoppy core or Hoppy intake stops while starting, its last stderr line names the server and the reason, which Infinitary shows after "The program stopped before it answered". A database path in a folder that does not exist ends with `Hoppy core stopped: Failed to open database: unable to open database file`. Stdout carries only MCP messages.
 
-Infinitary runs a tool marked read-only without asking and asks before any other. `list_board` and `get_card` are read-only; `move_card` is a change and asks. `list_board` also answers `intake`: `lastGoodFetchAt` and, while the latest fetch fails, `failure` with a `reason` (`credentials`, `access`, `rate-limit` or `persist`) and `since` ([ADR 0013](docs/decisions/0013-intake-health-in-core.md)). It holds no mail words and is forgotten on restart. The Hoppy panel shows it as a warning: the rail line reads "Hoppy: Can't read Gmail" in warn tone, the panel gets a Gmail row, and one stack card (`gmail-warning`) names the reason, since when and the fix, such as Edit command on the `hoppy` integration for the client secret or a new token from `pnpm gmail:auth`. A good fetch clears the line and closes the card.
+Infinitary runs a tool marked read-only without asking and asks before any other. `list_board`, `get_card` and `get_settings` are read-only; `move_card` is a change and asks. `list_board` also answers `intake`: `lastGoodFetchAt` and, while the latest fetch fails, `failure` with a `reason` (`credentials`, `access`, `rate-limit` or `persist`) and `since` ([ADR 0013](docs/decisions/0013-intake-health-in-core.md)). It holds no mail words and is forgotten on restart. The Hoppy panel shows it as a warning: the rail line reads "Hoppy: Can't read Gmail" in warn tone, the panel gets a Gmail row, and one stack card (`gmail-warning`) names the reason, since when and the fix, such as Edit command on the `hoppy` integration for the client secret or a new token from `pnpm gmail:auth`. A good fetch clears the line and closes the card.
 
 Infinitary stops the program after 5 idle minutes, and the next call starts it again on the same database files.
 
@@ -71,7 +72,7 @@ Infinitary stops the program after 5 idle minutes, and the next call starts it a
 The optional macOS job works with the board closed **while Infinitary is running**. Quitting the app stops its integration. The job cannot read Infinitary Secrets and never falls back to a file. Missed work resumes from the saved cursor and write-back log after the app and integration restart.
 
 1. In a stable checkout, run `pnpm exec tsc -b` and add `bin` to your PATH (`export PATH="$PWD/bin:$PATH"`). Keep this checkout and Node executable in place. Regenerate the job if either moves.
-2. Keep the existing file-backed database paths and Gmail server keys in the Hoppy integration. Add `HOPPY_TICK_DIR=/Users/you/.hoppy` before `node` in its command, replacing the example with the absolute path under your home folder. Core creates this directory with mode 0700. Use a short path: the full socket path must fit in 103 bytes. This setting replaces both internal timers with the local listener; board-triggered pulls and write-back still work.
+2. Keep the existing file-backed database paths and Gmail server keys in the Hoppy integration. Add `--tick-dir /Users/you/.hoppy` after `main.js` in its command, replacing the example with the absolute path under your home folder. (An older `HOPPY_TICK_DIR=` word before `node` still works.) Core creates this directory with mode 0700. Use a short path: the full socket path must fit in 103 bytes. This setting replaces both internal timers with the local listener; board-triggered pulls and write-back still work.
 3. Refresh the integration and enable an Automation rule listening for Hoppy's **A resource changed** event. Its subscription to `hoppy://tick/mode` keeps the server running past five idle minutes. The resource describes the schedule, not each tick. No periodic model call is needed.
 4. Run `hoppy tick`. Expect `Hoppy tick: ok` or `busy` if a tick is already running. A worker error or missing listener exits nonzero. Individual Gmail attempt outcomes stay in the card log. For a different private directory, pass the matching `--dir` to both commands.
 5. Generate and load the per-user job:
@@ -85,9 +86,9 @@ launchctl print "gui/$(id -u)/org.hoppy.tick"
 
 With tick mode on, you can save an edited integration command without pausing Hoppy. The new core answers MCP while the old core still handles ticks. After Save, reconnect the listening rule in Settings → Automation so the new integration stays running. A tick during the brief switch can get no reply; the next scheduled tick tries again. If you start a second core by hand with the same directory, it warns once on stderr and waits for the first listener to stop. Use separate private directories for independent schedules.
 
-The job runs at load and every 60 seconds during a logged-in session, not while asleep or logged out. While the app is quit it reports no reply. Never add credentials to the plist. To remove the job, run `launchctl bootout "gui/$(id -u)/org.hoppy.tick"`, remove `~/Library/LaunchAgents/org.hoppy.tick.plist`, remove `HOPPY_TICK_DIR` from the integration command to restore its timers and disable the listening rule.
+The job runs at load and every 60 seconds during a logged-in session, not while asleep or logged out. While the app is quit it reports no reply. Never add credentials to the plist. To remove the job, run `launchctl bootout "gui/$(id -u)/org.hoppy.tick"`, remove `~/Library/LaunchAgents/org.hoppy.tick.plist`, remove `--tick-dir` (and any `HOPPY_TICK_DIR` word) from the integration command to restore its timers and disable the listening rule.
 
-For optional intake dispatch, set `HOPPY_DUTY_BOT` on **the integration** to a trusted executable's absolute path. This sends **every** as-yet-undispatched New card, including the backlog, oldest first (up to 100 per pass). The program gets the card ID as its only argument, a minimal system PATH, no shell and no Gmail credentials. It must deduplicate by card ID and acknowledge within ten seconds with exit code zero; do long work separately. A failure retries on a later tick. Hoppy records `dispatched` on success and leaves the board column alone. Omit the setting for no dispatch. See [ADR 0011](docs/decisions/0011-hoppy-tick.md).
+For optional intake dispatch, add `--duty-bot <path>` to **the integration** with a trusted executable's absolute path (the older `HOPPY_DUTY_BOT` word also works). This sends **every** as-yet-undispatched New card, including the backlog, oldest first (up to 100 per pass). The program gets the card ID as its only argument, a minimal system PATH, no shell and no Gmail credentials. It must deduplicate by card ID and acknowledge within ten seconds with exit code zero; do long work separately. A failure retries on a later tick. Hoppy records `dispatched` on success and leaves the board column alone. Omit the setting for no dispatch. See [ADR 0011](docs/decisions/0011-hoppy-tick.md).
 
 ## Backlog and review
 
@@ -141,15 +142,15 @@ Every step is a row in core's append-only `intake_event` log: `fetched` and `ded
 
 Hoppy intake fetches one Gmail label into `intake.db`. With Infinitary, the client id, client secret and refresh token go on the integration's line and Infinitary keeps them in its Secrets (see Infinitary integration). `pnpm gmail:auth` mints the refresh token. Do not commit tokens or mailbox contents.
 
-| Variable               | Role                                                                            |
-| ---------------------- | ------------------------------------------------------------------------------- |
-| `GMAIL_CLIENT_ID`      | OAuth client id                                                                 |
-| `GMAIL_CLIENT_SECRET`  | OAuth client secret                                                             |
-| `GMAIL_REFRESH_TOKEN`  | Refresh token for the one Gmail account                                         |
-| `GMAIL_LABEL_IN`       | Label to fetch. Default `Hoppy/In`. Read when the intake source layer is built  |
-| `GMAIL_LABEL_HANDLED`  | Label that write-back applies to a handled message. Default `Hoppy/Handled`     |
-| `HOPPY_JOB_ALERT_FROM` | Job-alert senders, comma or space separated: addresses or domains. Default none |
-| `HOPPY_JOB_ALERT_DAYS` | Days back the alert search looks. Default 3, 1 to 30                            |
+| Variable               | Role                                                                               |
+| ---------------------- | ---------------------------------------------------------------------------------- |
+| `GMAIL_CLIENT_ID`      | OAuth client id                                                                    |
+| `GMAIL_CLIENT_SECRET`  | OAuth client secret                                                                |
+| `GMAIL_REFRESH_TOKEN`  | Refresh token for the one Gmail account                                            |
+| `GMAIL_LABEL_IN`       | Older form of `--label-in`. Label to fetch. Default `Hoppy/In`                     |
+| `GMAIL_LABEL_HANDLED`  | Older form of `--label-handled`. Label write-back applies. Default `Hoppy/Handled` |
+| `HOPPY_JOB_ALERT_FROM` | Job-alert senders, comma or space separated: addresses or domains. Default none    |
+| `HOPPY_JOB_ALERT_DAYS` | Days back the alert search looks. Default 3, 1 to 30                               |
 
 With `HOPPY_JOB_ALERT_FROM` set, each fetch also searches for mail from those senders since the date floor and stores it as kind `job-alert`, with or without the label ([ADR 0014](docs/decisions/0014-job-alerts-on-the-board.md)). Create the label in Gmail before the first fetch. Create a Desktop OAuth client in Google Cloud, enable the Gmail API, and add the test account under the OAuth audience. Keep the client id and client secret at hand for the sign-in and for the integration's line.
 
