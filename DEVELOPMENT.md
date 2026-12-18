@@ -83,6 +83,8 @@ hoppy launchd > "$job" && plutil -lint "$job" && launchctl bootstrap "gui/$(id -
 launchctl print "gui/$(id -u)/org.hoppy.tick"
 ```
 
+With tick mode on, you can save an edited integration command without pausing Hoppy. The new core answers MCP while the old core still handles ticks. After Save, reconnect the listening rule in Settings → Automation so the new integration stays running. A tick during the brief switch can get no reply; the next scheduled tick tries again. If you start a second core by hand with the same directory, it warns once on stderr and waits for the first listener to stop. Use separate private directories for independent schedules.
+
 The job runs at load and every 60 seconds during a logged-in session, not while asleep or logged out. While the app is quit it reports no reply. Never add credentials to the plist. To remove the job, run `launchctl bootout "gui/$(id -u)/org.hoppy.tick"`, remove `~/Library/LaunchAgents/org.hoppy.tick.plist`, remove `HOPPY_TICK_DIR` from the integration command to restore its timers and disable the listening rule.
 
 For optional intake dispatch, set `HOPPY_DUTY_BOT` on **the integration** to a trusted executable's absolute path. This sends **every** as-yet-undispatched New card, including the backlog, oldest first (up to 100 per pass). The program gets the card ID as its only argument, a minimal system PATH, no shell and no Gmail credentials. It must deduplicate by card ID and acknowledge within ten seconds with exit code zero; do long work separately. A failure retries on a later tick. Hoppy records `dispatched` on success and leaves the board column alone. Omit the setting for no dispatch. See [ADR 0011](docs/decisions/0011-hoppy-tick.md).

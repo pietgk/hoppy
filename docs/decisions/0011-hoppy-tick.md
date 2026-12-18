@@ -12,6 +12,8 @@ A listening Automation rule subscribes to the integration's scheduling-mode reso
 
 In scheduled mode `hoppy tick` sends one byte to a private per-user Unix socket. It cannot supply arguments, select a bot, read cards, open databases or request credentials. Core runs the normal pull and write-back workers, then optional intake dispatch. Only the fixed result returns. Overlapping ticks return `busy`; normal board triggers still share the workers' semaphores. The LaunchAgent replaces the two server timers in this mode. With no `HOPPY_TICK_DIR`, the timers remain and there is no listener.
 
+Infinitary checks an edited command over MCP before stopping the old core. A successful connection to the existing socket therefore delays only tick ownership, not MCP startup. The new core warns once on stderr and retries every half second for its lifetime or until it binds. It starts no fallback timers. Discarding the edit stops the retries without disturbing the live listener. A refused socket can be left by a crash; only that socket may be removed. Invalid directories and other startup errors still fail the command.
+
 ## Dispatch contract
 
 There was no duty bot or routing table in v1. The user can explicitly route all New intakes to one trusted executable. Without that choice, Hoppy sends nothing. Core passes a stable card ID, never message text, and does not forward Gmail credentials. An exit code of zero acknowledges delivery. Core then appends `dispatched` without moving the card: accepting work is not handling it. A failure leaves it eligible while New. A crash between acceptance and logging can repeat delivery, so the bot must deduplicate by card ID. Multiple rules, a specific bot implementation and automatic board moves remain outside this decision.
