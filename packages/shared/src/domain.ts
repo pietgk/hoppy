@@ -53,16 +53,22 @@ export const BoardColumn = Schema.Struct({
 export type BoardColumn = typeof BoardColumn.Type;
 
 /**
- * The `kind` of an intake item that is a job alert: mail from one of the user's job-alert
- * senders (ADR 0014). Every other item's kind is its source type.
+ * The `kind` of mail from a job-alert sender (ADR 0014). A subscription (ADR 0016) names the
+ * kind its cards get, and `job-alert` is its default; items stored before subscriptions keep it.
+ * Every other item's kind is its source type.
  */
 export const jobAlertKind = "job-alert";
 
-/** An item on the Hoppy board. `kind` is the kind of its intake item, or `card` for a standalone card. */
+/**
+ * An item on the Hoppy board. `kind` is the kind of its intake item, or `card` for a standalone
+ * card. `routedTo` names the consumers whose subscriptions matched it, in name order, and is
+ * empty for an unrouted card.
+ */
 export const BoardCard = Schema.Struct({
   id: Schema.String,
   intakeItemId: Schema.NullOr(Schema.String),
   kind: Schema.String,
+  routedTo: Schema.Array(Schema.String),
   columnId: Schema.String,
   rank: Schema.String,
   title: Schema.String,

@@ -1,26 +1,7 @@
 /**
- * Job-alert senders (ADR 0014). `HOPPY_JOB_ALERT_FROM` lists them, separated by commas or
- * spaces. An entry is a full address (`alerts@example.com`) or a domain (`example.com` or
- * `@example.com`), which also covers its subdomains.
+ * Matching a message's From header against a subscription's senders (ADR 0016, ADR 0014). The
+ * senders are parsed and checked where the subscription is stored, by `parseSenders`.
  */
-
-/**
- * An address or a dotted domain. Anything else, such as a quote, a bracket, a colon or the bare
- * word OR, would let an entry add Gmail search operators.
- */
-const entryPattern = /^(?:[a-z0-9._%+-]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
-
-/** Lowercased entries without a leading `@`; entries with other characters are dropped. */
-export const parseJobAlertSenders = (raw: string): ReadonlyArray<string> => {
-  const entries: Array<string> = [];
-  for (const part of raw.split(/[\s,;]+/)) {
-    const entry = part.trim().toLowerCase();
-    const bare = entry.startsWith("@") ? entry.slice(1) : entry;
-    if (!entryPattern.test(bare) || entries.includes(bare)) continue;
-    entries.push(bare);
-  }
-  return entries;
-};
 
 /** The From header without its quoted display names and comments, or null when one is left open. */
 const withoutQuotedAndComments = (header: string): string | null => {

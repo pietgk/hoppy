@@ -117,6 +117,41 @@ const migration0004ItemOrigin = Effect.gen(function* () {
 }).pipe(Effect.asVoid);
 
 /**
+ * Subscriptions (ADR 0016): one row per consumer, a log of every change with its actor and
+ * time, and the consumers each intake item was routed to. Senders are a JSON array of
+ * addresses and domains.
+ */
+const migration0005Subscriptions = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE subscription (
+      consumer TEXT PRIMARY KEY,
+      senders TEXT NOT NULL,
+      days INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )
+  `;
+  yield* sql`
+    CREATE TABLE subscription_log (
+      id TEXT PRIMARY KEY,
+      consumer TEXT NOT NULL,
+      action TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      at TEXT NOT NULL
+    )
+  `;
+  yield* sql`
+    CREATE TABLE item_route (
+      intake_item_id TEXT NOT NULL,
+      consumer TEXT NOT NULL,
+      PRIMARY KEY (intake_item_id, consumer)
+    )
+  `;
+}).pipe(Effect.asVoid);
+
+/**
  * Ordered migrations for core.db. Keys are `<id>_<name>`.
  * `0001_initial` is frozen: the first schema and the v1 board column seed.
  */
@@ -125,6 +160,7 @@ export const coreMigrations: Record<string, Effect.Effect<void, SqlError, SqlCli
   "0002_intake_ref_unique": migration0002IntakeRef,
   "0003_writeback_keys": migration0003WritebackKeys,
   "0004_item_origin": migration0004ItemOrigin,
+  "0005_subscriptions": migration0005Subscriptions,
 };
 
 /** Path to core.db. Missing values use an in-memory database. */

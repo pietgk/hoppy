@@ -8,15 +8,16 @@ import { IntakeHealthLive } from "./health.ts";
 import { IntakeClientLive } from "./intake-client.ts";
 import { IntakePullLive, IntakePullTimer } from "./pull.ts";
 import { CoreServer } from "./server.ts";
+import { SubscriptionStoreLive } from "./subscription-store.ts";
 import { TickListener, tickDirectory } from "./tick.ts";
 import { WritebackRunnerLive, WritebackTimer } from "./writeback.ts";
 
-const board = BoardStoreLive.pipe(
+const board = Layer.merge(BoardStoreLive, SubscriptionStoreLive).pipe(
   Layer.provide(SecureRandom.layerWebCrypto),
   Layer.provideMerge(CoreDbLive),
 );
 
-/** Board store plus the pull that fills it. The pull needs an `IntakeClient`. */
+/** Board store and subscription store plus the pull that fills it. The pull needs an `IntakeClient`. */
 export const CorePull = IntakePullLive.pipe(
   Layer.provideMerge(Layer.merge(board, IntakeHealthLive)),
 );

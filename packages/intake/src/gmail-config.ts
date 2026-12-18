@@ -1,5 +1,4 @@
 import { Config, Redacted } from "effect";
-import { parseJobAlertSenders } from "./job-alert.ts";
 
 /** Default in-label. `GMAIL_LABEL_IN` overrides it. */
 export const defaultGmailLabelIn = "Hoppy/In";
@@ -26,22 +25,6 @@ const labelHandled = Config.String("GMAIL_LABEL_HANDLED").pipe(
   Config.map(trimLabel(defaultGmailLabelHandled)),
   Config.withDefault(defaultGmailLabelHandled),
 );
-
-/** Days of job-alert mail a fetch looks back over. `HOPPY_JOB_ALERT_DAYS` overrides it. */
-export const defaultJobAlertDays = 3;
-
-const jobAlertSenders = Config.String("HOPPY_JOB_ALERT_FROM").pipe(
-  Config.map(parseJobAlertSenders),
-  Config.withDefault([] as ReadonlyArray<string>),
-);
-
-const jobAlertDays = Config.Int("HOPPY_JOB_ALERT_DAYS").pipe(
-  Config.map((days) => (days >= 1 && days <= 30 ? days : defaultJobAlertDays)),
-  Config.withDefault(defaultJobAlertDays),
-);
-
-/** Job-alert senders and the lookback, read when the intake source layer is built. No senders means no alert search. */
-export const gmailJobAlerts = Config.all({ senders: jobAlertSenders, days: jobAlertDays });
 
 const clientId = secret("GMAIL_CLIENT_ID");
 const clientSecret = secret("GMAIL_CLIENT_SECRET");

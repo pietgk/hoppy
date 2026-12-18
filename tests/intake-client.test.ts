@@ -55,9 +55,12 @@ const withClient = <A, E>(
 it.live("calls that arrive together start one Hoppy intake process", () =>
   withClient((client, spawns) =>
     Effect.gen(function* () {
-      const listed = yield* Effect.all([client.listNew(), client.listNew(), client.listNew()], {
-        concurrency: "unbounded",
-      });
+      const listed = yield* Effect.all(
+        [client.listNew([]), client.listNew([]), client.listNew([])],
+        {
+          concurrency: "unbounded",
+        },
+      );
       assert.deepStrictEqual(
         listed.map((intakes) => intakes.length),
         [1, 1, 1],
@@ -71,12 +74,12 @@ it.live("a tool's own rejection leaves the connection to the other worker's call
   withClient((client, spawns) =>
     Effect.gen(function* () {
       const [rejected, listed] = yield* Effect.all(
-        [Effect.result(client.requestMarkHandled("gmail_examplemessage1")), client.listNew()],
+        [Effect.result(client.requestMarkHandled("gmail_examplemessage1")), client.listNew([])],
         { concurrency: "unbounded" },
       );
       assert.equal(rejected._tag, "Failure");
       assert.equal(listed.length, 1);
-      assert.equal((yield* client.listNew()).length, 1);
+      assert.equal((yield* client.listNew([])).length, 1);
       assert.equal(spawns(), 1);
     }),
   ),
@@ -87,12 +90,12 @@ it.live("a missing tool leaves the connection to the other worker's call open", 
     Effect.gen(function* () {
       // The stand-in registers no process_writebacks tool.
       const [missing, listed] = yield* Effect.all(
-        [Effect.result(client.processWritebacks(["wb_example"])), client.listNew()],
+        [Effect.result(client.processWritebacks(["wb_example"])), client.listNew([])],
         { concurrency: "unbounded" },
       );
       assert.equal(missing._tag, "Failure");
       assert.equal(listed.length, 1);
-      assert.equal((yield* client.listNew()).length, 1);
+      assert.equal((yield* client.listNew([])).length, 1);
       assert.equal(spawns(), 1);
     }),
   ),
@@ -105,12 +108,12 @@ it.live(
       (client, spawns) =>
         Effect.gen(function* () {
           const [failed, listed] = yield* Effect.all(
-            [Effect.result(client.requestMarkHandled("gmail_examplemessage1")), client.listNew()],
+            [Effect.result(client.requestMarkHandled("gmail_examplemessage1")), client.listNew([])],
             { concurrency: "unbounded" },
           );
           assert.equal(failed._tag, "Failure");
           assert.equal(listed.length, 1);
-          assert.equal((yield* client.listNew()).length, 1);
+          assert.equal((yield* client.listNew([])).length, 1);
           assert.equal(spawns(), 1);
         }),
       rpcErrorIntake,
@@ -126,7 +129,7 @@ it.live(
           (yield* Effect.result(client.requestMarkHandled("oversized")))._tag,
           "Failure",
         );
-        assert.equal((yield* client.listNew()).length, 1);
+        assert.equal((yield* client.listNew([])).length, 1);
         assert.equal(spawns(), 2);
       }),
     ),

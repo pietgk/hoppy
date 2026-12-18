@@ -29,6 +29,7 @@ const example = {
   sourceId: "src_gmail",
   externalId: "examplemessage1",
   kind: "gmail",
+  routedTo: [] as Array<string>,
   firstSeenAt: "2024-01-01T00:00:00.000Z",
   deliveredAt: null,
   title: "Application received — Example Co",

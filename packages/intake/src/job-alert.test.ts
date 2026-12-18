@@ -1,35 +1,16 @@
 import assert from "node:assert/strict";
 import { it } from "@effect/vitest";
+import { parseSenders } from "@hoppy/shared";
 import { Effect } from "effect";
-import {
-  fromAddress,
-  jobAlertFloor,
-  jobAlertQuery,
-  matchesJobAlertSender,
-  parseJobAlertSenders,
-} from "./job-alert.ts";
+import { fromAddress, jobAlertFloor, jobAlertQuery, matchesJobAlertSender } from "./job-alert.ts";
 
-// Intent: the sender list is one setting (HOPPY_JOB_ALERT_FROM) and mail matches it by sender.
-
-it.effect(
-  "the sender setting is a list of addresses and domains, lowercased, without operators",
-  () =>
-    Effect.sync(() => {
-      assert.deepStrictEqual(
-        parseJobAlertSenders("Alerts@Example.com, @example.org  example.net;alerts@example.com"),
-        ["alerts@example.com", "example.org", "example.net"],
-      );
-      // A quote, bracket or colon would add Gmail search operators to the query.
-      assert.deepStrictEqual(parseJobAlertSenders('a@example.com) OR "x" label:inbox'), []);
-      assert.deepStrictEqual(parseJobAlertSenders("   "), []);
-    }),
-);
+// Intent (ADR 0016, PR #30): mail matches a subscription by the address in its From header.
 
 it.effect(
   "a From header matches a listed address exactly and a listed domain with subdomains",
   () =>
     Effect.sync(() => {
-      const senders = parseJobAlertSenders("alerts@example.com example.org");
+      const senders = parseSenders("alerts@example.com example.org").valid;
       assert.equal(fromAddress("Example Alerts <Alerts@Example.com>"), "alerts@example.com");
       assert.equal(matchesJobAlertSender("Example Alerts <alerts@example.com>", senders), true);
       assert.equal(matchesJobAlertSender("jobs@mail.example.org", senders), true);

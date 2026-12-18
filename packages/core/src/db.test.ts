@@ -131,7 +131,16 @@ it.layer(memoryDb)((it) => {
       );
       assert.deepStrictEqual(
         tables.map((row) => row.name),
-        ["board_card", "board_column", "effect_sql_migrations", "intake_event", "intake_item"],
+        [
+          "board_card",
+          "board_column",
+          "effect_sql_migrations",
+          "intake_event",
+          "intake_item",
+          "item_route",
+          "subscription",
+          "subscription_log",
+        ],
       );
       const migrations = yield* Schema.decodeUnknownEffect(Schema.Array(MigrationRow))(
         yield* sql`
@@ -364,6 +373,7 @@ it.effect("0002 upgrades a version-1 core.db, keeps its rows and drops the dispa
       { migrationId: 2, name: "intake_ref_unique" },
       { migrationId: 3, name: "writeback_keys" },
       { migrationId: 4, name: "item_origin" },
+      { migrationId: 5, name: "subscriptions" },
     ]);
     assert.deepStrictEqual(yield* tableNames(filename), [
       "board_card",
@@ -371,6 +381,9 @@ it.effect("0002 upgrades a version-1 core.db, keeps its rows and drops the dispa
       "effect_sql_migrations",
       "intake_event",
       "intake_item",
+      "item_route",
+      "subscription",
+      "subscription_log",
     ]);
     const after = yield* withSql(
       filename,

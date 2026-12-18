@@ -78,6 +78,8 @@ export interface AcceptedIntake {
   readonly dedupeKey: string;
   readonly firstSeenAt: string;
   readonly kind: string;
+  /** The consumers whose subscriptions matched the intake. Each gets a route on the item. */
+  readonly routedTo: ReadonlyArray<string>;
   readonly origin: IntakeOrigin;
   readonly title: string;
   readonly summary: string;
@@ -89,6 +91,11 @@ export const receivedActor = "hoppy-core";
 export const fetchedActor = "hoppy-intake";
 
 const Empty = Schema.Struct({});
+/** A card row; `routedTo` comes out of SQLite as a JSON array of consumer names. */
+const CardRow = Schema.Struct({
+  ...BoardCard.fields,
+  routedTo: Schema.fromJsonString(Schema.Array(Schema.String)),
+});
 const CardIdRow = Schema.Struct({ cardId: Schema.String });
 const ItemStatusRow = Schema.Struct({ intakeStatus: IntakeItem.fields.intakeStatus });
 const OriginRow = Schema.Struct({
@@ -109,7 +116,8 @@ const rankText = (value: number): string => String(value).padStart(12, "0");
 export class BoardStore extends Context.Service<
   BoardStore,
   {
-    readonly listBoard: () => Effect.Effect<typeof Board.Type, BoardReadError>;
+    /** With `routedTo`, only the cards routed to that consumer; the columns are always all of them. */
+    readonly listBoard: (routedTo?: string) => Effect.Effect<typeof Board.Type, BoardReadError>;
     readonly getCard: (cardId: string) => Effect.Effect<CardDetail, BoardReadError | CardNotFound>;
     /**
      * Saves one intake item, its card in New and its `fetched`, `deduped` and `received` events in one transaction.
@@ -157,18 +165,28 @@ export const BoardStoreLive = Layer.effect(
           (SELECT kind FROM intake_item WHERE intake_item.id = board_card.intake_item_id),
           'card'
         ) AS kind,
+        COALESCE(
+          (
+            SELECT json_group_array(consumer) FROM (
+              SELECT consumer FROM item_route
+              WHERE item_route.intake_item_id = board_card.intake_item_id
+              ORDER BY consumer
+            )
+          ),
+          '[]'
+        ) AS routedTo,
         title,
         updated_at AS updatedAt
       FROM board_card
     `;
     const cards = SqlSchema.findAll({
       Request: Empty,
-      Result: BoardCard,
+      Result: CardRow,
       execute: () => sql`${cardSelect} ORDER BY rank`,
     });
     const cardById = SqlSchema.findAll({
       Request: IdRequest,
-      Result: BoardCard,
+      Result: CardRow,
       execute: (request) => sql`${cardSelect} WHERE id = ${request.id}`,
     });
     const itemById = SqlSchema.findAll({
@@ -247,24 +265,30 @@ export const BoardStoreLive = Layer.effect(
         return { card, intakeItem: items[0] ?? null, origin, events };
       });
 
-    const listBoard = Effect.gen(function* () {
-      return { columns: yield* columns({}), cards: yield* cards({}) };
-    }).pipe(
-      Effect.catchTags({
-        SqlError: (error) =>
-          Effect.fail(
-            new BoardReadError({
-              message: fallbackMessage(error.message, "Failed to read the Hoppy board"),
-            }),
-          ),
-        SchemaError: (error) =>
-          Effect.fail(
-            new BoardReadError({
-              message: fallbackMessage(error.message, "Failed to read the Hoppy board"),
-            }),
-          ),
-      }),
-    );
+    const listBoard = (routedTo: string | undefined) =>
+      Effect.gen(function* () {
+        const all = yield* cards({});
+        return {
+          columns: yield* columns({}),
+          cards:
+            routedTo === undefined ? all : all.filter((card) => card.routedTo.includes(routedTo)),
+        };
+      }).pipe(
+        Effect.catchTags({
+          SqlError: (error) =>
+            Effect.fail(
+              new BoardReadError({
+                message: fallbackMessage(error.message, "Failed to read the Hoppy board"),
+              }),
+            ),
+          SchemaError: (error) =>
+            Effect.fail(
+              new BoardReadError({
+                message: fallbackMessage(error.message, "Failed to read the Hoppy board"),
+              }),
+            ),
+        }),
+      );
 
     const getCard = (cardId: string) =>
       Effect.gen(function* () {
@@ -317,6 +341,9 @@ export const BoardStoreLive = Layer.effect(
             const eventId = `evt_${yield* random.uuidV4()}`;
             const rank = rankText((yield* nextRank({}))[0]?.next ?? 1);
             yield* insertItem(itemId, intake, "new", at);
+            for (const consumer of new Set(intake.routedTo)) {
+              yield* sql`INSERT INTO item_route (intake_item_id, consumer) VALUES (${itemId}, ${consumer})`;
+            }
             yield* sql`
               INSERT INTO board_card (id, intake_item_id, column_id, rank, title, updated_at)
               VALUES (${cardId}, ${itemId}, 'col_new', ${rank}, ${intake.title}, ${at})
@@ -409,7 +436,7 @@ export const BoardStoreLive = Layer.effect(
         .pipe(Effect.catchTags(writeFailure("Failed to move the card")));
 
     return {
-      listBoard: () => listBoard,
+      listBoard,
       getCard,
       acceptIntake,
       moveCard,

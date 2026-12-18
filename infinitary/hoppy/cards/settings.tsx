@@ -1,11 +1,12 @@
 import type { PanelProps } from "@infinitary/contracts";
 import { Empty, Row } from "@infinitary/ui";
 import { useEffect, useState } from "react";
-import { readSettings } from "../board";
-import { type Settings, SOURCE_WORDS } from "../model";
+import { readSettings, readSubscriptions } from "../board";
+import { type Settings, SOURCE_WORDS, type Subscription } from "../model";
 
 export default function SettingsCard({ integrations }: PanelProps) {
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [subscriptions, setSubscriptions] = useState<Subscription[] | null>(null);
   const [note, setNote] = useState("");
 
   useEffect(() => {
@@ -13,6 +14,11 @@ export default function SettingsCard({ integrations }: PanelProps) {
     void readSettings(integrations).then((result) => {
       if (!alive) return;
       if (result.ok) setSettings(result.settings);
+      else setNote(result.text);
+    });
+    void readSubscriptions(integrations).then((result) => {
+      if (!alive) return;
+      if (result.ok) setSubscriptions(result.subscriptions);
       else setNote(result.text);
     });
     return () => {
@@ -44,10 +50,25 @@ export default function SettingsCard({ integrations }: PanelProps) {
           <div style={{ color: "var(--fg-2)" }}>Gmail key, kept as a secret on the line</div>
         </div>
       ))}
+      {subscriptions?.map((sub) => (
+        <div key={sub.consumer}>
+          <Row
+            title={`Subscription: ${sub.consumer}`}
+            tone="ok"
+            trailing={`${sub.days} ${sub.days === 1 ? "day" : "days"} back`}
+          />
+          <div style={{ color: "var(--fg-2)" }}>
+            {sub.senders.join(", ")} · cards get kind {sub.kind}
+          </div>
+        </div>
+      ))}
+      {subscriptions?.length === 0 ? (
+        <Empty>No subscriptions: Hoppy fetches only the label.</Empty>
+      ) : null}
       {settings ? (
         <Empty>
           Change a setting with Edit command on the hoppy row. Only the key names show here, never
-          their values.
+          their values. A consumer changes its subscription with the subscribe tool.
         </Empty>
       ) : null}
       {note ? <Empty>{note}</Empty> : null}

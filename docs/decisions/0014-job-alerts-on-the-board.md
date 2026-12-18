@@ -2,7 +2,7 @@
 
 Status: accepted
 
-Amends [ADR 0005](0005-gmail-fetch-cursor.md) (what the Gmail source fetches) and the Next line of [ADR 0003](0003-v1-milestone.md). Keeps the local hook of [ADR 0011](0011-hoppy-tick.md).
+Amends [ADR 0005](0005-gmail-fetch-cursor.md) (what the Gmail source fetches) and the Next line of [ADR 0003](0003-v1-milestone.md). Keeps the local hook of [ADR 0011](0011-hoppy-tick.md). The Senders section is superseded by [ADR 0016](0016-subscriptions.md): senders and days back are a subscription per consumer, and `HOPPY_JOB_ALERT_FROM` and `HOPPY_JOB_ALERT_DAYS` are no longer read. The Fetch, Kind and Panel sections now apply once per subscription, as that ADR describes.
 
 ## Context
 
@@ -10,7 +10,7 @@ The user gets job-alert mail from a few senders. Moving each mail into `Hoppy/In
 
 ## Decision
 
-**Senders.** `HOPPY_JOB_ALERT_FROM` lists the job-alert senders, separated by commas or spaces. An entry is a full address (`alerts@example.com`) or a domain (`example.com`, which also covers its subdomains). It is a setting on the hoppy integration's line, next to the Gmail settings. With no senders there is no search and Hoppy fetches the label as before. `HOPPY_JOB_ALERT_DAYS` (default 3, from 1 to 30) sets how far back the search looks.
+**Senders (superseded by ADR 0016).** `HOPPY_JOB_ALERT_FROM` lists the job-alert senders, separated by commas or spaces. An entry is a full address (`alerts@example.com`) or a domain (`example.com`, which also covers its subdomains). It is a setting on the hoppy integration's line, next to the Gmail settings. With no senders there is no search and Hoppy fetches the label as before. `HOPPY_JOB_ALERT_DAYS` (default 3, from 1 to 30) sets how far back the search looks.
 
 **Fetch.** Each fetch reads the label exactly as ADR 0005 describes, then runs one Gmail search, `from:(senders) after:<date>`, where the date is the floor `HOPPY_JOB_ALERT_DAYS` days back. The date floor keeps a first run, or an empty database, from reading the whole mailbox. Gmail's `from:` also matches display names and longer addresses, so Hoppy keeps a hit only when the address in its From header is a listed address or in a listed domain. Messages are deduped by Gmail message id: the unique key on `raw_intake`, the ids already stored, and the ids the label fetch just returned. A message that is both labelled and from a listed sender is one item. A search that fails fails the whole fetch, so the history cursor does not move past mail the fetch did not store. Write-back is unchanged: a card moved to Handled labels its message `Hoppy/Handled`, alert or not.
 

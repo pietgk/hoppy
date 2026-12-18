@@ -70,16 +70,23 @@ it.live(
           "get_card",
           "get_settings",
           "list_board",
+          "list_subscriptions",
           "move_card",
+          "subscribe",
+          "unsubscribe",
         ]);
-        // Infinitary runs read-only tools without asking and asks before the rest (ADR 0009).
+        // Infinitary runs read-only tools without asking and asks before the rest (ADR 0009), so a
+        // subscription change is asked for.
         assert.deepStrictEqual(
           listed.map((tool) => [tool.name, tool.annotations?.readOnlyHint]).sort(),
           [
             ["get_card", true],
             ["get_settings", true],
             ["list_board", true],
+            ["list_subscriptions", true],
             ["move_card", false],
+            ["subscribe", false],
+            ["unsubscribe", false],
           ],
         );
 

@@ -13,6 +13,7 @@ const example = {
   dedupeKey: "gmail\u001fexamplemessage1",
   firstSeenAt: "2024-01-01T00:00:00.000Z",
   kind: "gmail",
+  routedTo: [],
   origin: { sourceType: "gmail", externalId: "examplemessage1" },
   title: "Application received — Example Co",
   summary: "Thanks for applying to Example Co",
@@ -66,6 +67,46 @@ const placeIn = (cardId: string, column: string) =>
       yield* store.moveCard({ cardId, columnId: column, actor: "setup" });
     }
   });
+
+it.effect(
+  "a card carries the consumers its intake was routed to, and list_board can filter on one",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* BoardStore;
+      yield* store.acceptIntake({
+        ...example,
+        id: "gmail_alert1",
+        kind: "job-alert",
+        routedTo: ["zeta", "applylin"],
+        title: "3 new roles at Example Co",
+      });
+      yield* store.acceptIntake({
+        ...example,
+        id: "gmail_alert2",
+        routedTo: ["zeta"],
+        title: "Other",
+      });
+      yield* store.acceptIntake({ ...example, title: "Application received — Example Co" });
+      const titlesFor = (routedTo?: string) =>
+        store
+          .listBoard(routedTo)
+          .pipe(Effect.map((board) => board.cards.map((card) => card.title)));
+      assert.deepStrictEqual(
+        (yield* store.listBoard()).cards.map((card) => [card.title, card.routedTo]),
+        [
+          ["3 new roles at Example Co", ["applylin", "zeta"]],
+          ["Other", ["zeta"]],
+          ["Application received — Example Co", []],
+        ],
+      );
+      assert.deepStrictEqual(yield* titlesFor("applylin"), ["3 new roles at Example Co"]);
+      assert.deepStrictEqual(yield* titlesFor("zeta"), ["3 new roles at Example Co", "Other"]);
+      assert.deepStrictEqual(yield* titlesFor("nobody"), []);
+      const detail = yield* store.getCard((yield* store.listBoard()).cards[0]?.id ?? "");
+      assert.deepStrictEqual(detail.card.routedTo, ["applylin", "zeta"]);
+      assert.deepStrictEqual(detail.origin, { sourceType: "gmail", externalId: "examplemessage1" });
+    }).pipe(Effect.provide(layer)),
+);
 
 it.effect("a job alert keeps its kind, and its log and origin still name Gmail as the source", () =>
   Effect.gen(function* () {

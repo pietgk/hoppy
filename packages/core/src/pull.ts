@@ -2,6 +2,7 @@ import { Context, Duration, Effect, Layer, Schedule, Scope, Semaphore } from "ef
 import { BoardStore } from "./board-store.ts";
 import { IntakeHealth } from "./health.ts";
 import { IntakeClient, type NewIntake } from "./intake-client.ts";
+import { SubscriptionStore } from "./subscription-store.ts";
 
 /** Fixed interval between timer pulls (ADR 0006). */
 export const pullInterval = Duration.seconds(60);
@@ -13,6 +14,7 @@ const accepted = (intake: NewIntake) => ({
   dedupeKey: intake.dedupeKey,
   firstSeenAt: intake.firstSeenAt,
   kind: intake.kind.trim() === "" ? intake.sourceType : intake.kind,
+  routedTo: intake.routedTo,
   origin: { sourceType: intake.sourceType, externalId: intake.externalId },
   title: (intake.title ?? "").trim() === "" ? neutralTitle : (intake.title ?? ""),
   summary: intake.summary ?? "",
@@ -39,12 +41,19 @@ export const IntakePullLive = Layer.effect(
     const store = yield* BoardStore;
     const client = yield* IntakeClient;
     const health = yield* IntakeHealth;
+    const subscriptions = yield* SubscriptionStore;
     const scope = yield* Scope.Scope;
     const gate = yield* Semaphore.make(1);
 
     const pullOnce = Effect.gen(function* () {
+      const subscribed = (yield* subscriptions.list()).map(({ consumer, senders, days, kind }) => ({
+        consumer,
+        senders,
+        days,
+        kind,
+      }));
       const intakes = yield* client
-        .listNew()
+        .listNew(subscribed)
         .pipe(Effect.tapError((error) => health.recordFailure(error.reason ?? "access")));
       yield* health.recordGood();
       const committed: Array<string> = [];
@@ -61,9 +70,11 @@ export const IntakePullLive = Layer.effect(
       }
       if (committed.length > 0) yield* client.ack(committed);
     }).pipe(
-      Effect.catchTag("IntakeClientError", (error) =>
-        Effect.logError(`Intake pull failed: ${error.message}`),
-      ),
+      Effect.catchTags({
+        IntakeClientError: (error) => Effect.logError(`Intake pull failed: ${error.message}`),
+        SubscriptionStoreError: (error) =>
+          Effect.logError(`Intake pull skipped, subscriptions unreadable: ${error.message}`),
+      }),
       Effect.catchCause((cause) =>
         Effect.logError(`Intake pull failed unexpectedly: ${String(cause)}`),
       ),
