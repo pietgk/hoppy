@@ -24,7 +24,7 @@ Infinitary keeps every `NAME=value` word on an integration's line except `PATH` 
 
 **How.** Each server turns its arguments into a `ConfigProvider` that is consulted before the environment, so every `Config` read keeps its own default and nothing else reads `process.argv`. An unknown, repeated or valueless argument stops startup with a stderr line that names the word, so a typo never falls back to a default. Hoppy core passes Hoppy intake the arguments it takes (`--data`, `--label-in`, `--label-handled`) when it starts it. `HOPPY_INTAKE_ENTRY` stays an environment override for development, and `hoppy tick` and `hoppy launchd` keep `--dir`, which belongs to those commands, not to the integration.
 
-**What stays on the line as words.** The three Gmail keys remain `NAME=value` words, where Infinitary keeps them as secrets (ADR 0012). `HOPPY_JOB_ALERT_FROM` and `HOPPY_JOB_ALERT_DAYS` are unchanged by this decision.
+**What stays on the line as words.** The three Gmail keys remain `NAME=value` words, where Infinitary keeps them as secrets (ADR 0012). `HOPPY_JOB_ALERT_FROM` and `HOPPY_JOB_ALERT_DAYS` were unchanged by this decision and are no longer read: [ADR 0016](0016-subscriptions.md) replaces them with subscriptions.
 
 **Seeing them.** The read-only tool `get_settings` answers each effective setting with its value and where it came from (`argument`, `line word` or `default`). It names the three Gmail keys and whether each is set, and never returns a value. The Hoppy panel's Settings card, opened from a header button, lists the same answer.
 

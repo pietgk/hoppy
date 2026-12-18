@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "@effect/vitest";
+import type { SubscriptionQuery } from "@hoppy/shared";
 import { ConfigProvider, Deferred, Effect, Fiber, Layer, Queue } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
@@ -7,6 +8,7 @@ import { BoardStore } from "./board-store.ts";
 import { IntakeClient, IntakeClientError, type NewIntake } from "./intake-client.ts";
 import { IntakePull, IntakePullTimer, pullInterval } from "./pull.ts";
 import { CorePull } from "./runtime.ts";
+import { SubscriptionStore } from "./subscription-store.ts";
 
 const applicationReceived: NewIntake = {
   id: "gmail_examplemessage1",
@@ -15,6 +17,7 @@ const applicationReceived: NewIntake = {
   sourceType: "gmail",
   externalId: "examplemessage1",
   kind: "gmail",
+  routedTo: [],
   title: "Application received — Example Co",
   summary: "Thanks for applying to Example Co",
 };
@@ -29,9 +32,12 @@ const makeIntake = Effect.gen(function* () {
   const calls = yield* Queue.unbounded<Reply>();
   const acks = yield* Queue.unbounded<ReadonlyArray<string>>();
   const ackFailures: Array<IntakeClientError> = [];
+  /** The subscriptions each `listNew` was given, in call order. */
+  const asked: Array<ReadonlyArray<SubscriptionQuery>> = [];
   const client = IntakeClient.of({
-    listNew: () =>
+    listNew: (subscriptions) =>
       Effect.gen(function* () {
+        asked.push(subscriptions);
         const reply: Reply = yield* Deferred.make<ReadonlyArray<NewIntake>, IntakeClientError>();
         yield* Queue.offer(calls, reply);
         return yield* Deferred.await(reply);
@@ -47,7 +53,7 @@ const makeIntake = Effect.gen(function* () {
     processWritebacks: () =>
       Effect.fail(new IntakeClientError({ message: "write-back is not under test here" })),
   });
-  return { client, calls, acks, ackFailures };
+  return { client, calls, acks, ackFailures, asked };
 });
 
 const config = Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({})));
@@ -55,7 +61,7 @@ const config = Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({
 const withPull = <A, E>(
   use: (
     intake: Effect.Success<typeof makeIntake>,
-  ) => Effect.Effect<A, E, IntakePull | BoardStore | SqlClient.SqlClient>,
+  ) => Effect.Effect<A, E, IntakePull | BoardStore | SubscriptionStore | SqlClient.SqlClient>,
   options?: { readonly timer?: boolean },
 ) =>
   Effect.gen(function* () {
@@ -193,6 +199,36 @@ it.effect("a missing subject gets a neutral title", () =>
       assert.deepStrictEqual(
         (yield* store.listBoard()).cards.map((card) => card.title),
         ["(No subject)"],
+      );
+    }),
+  ),
+);
+
+// Intent (ADR 0016): each pull hands the stored subscriptions to Hoppy intake, and a card for
+// mail it routed arrives routed to those consumers.
+it.effect("a pull passes the subscriptions on and saves each card's routes", () =>
+  withPull((intake) =>
+    Effect.gen(function* () {
+      const pull = yield* IntakePull;
+      const store = yield* BoardStore;
+      yield* (yield* SubscriptionStore).subscribe({
+        consumer: "applylin",
+        senders: ["alerts@example.com"],
+        days: 5,
+        actor: "test",
+      });
+      yield* pull.request();
+      const reply = yield* Queue.take(intake.calls);
+      assert.deepStrictEqual(intake.asked, [
+        [{ consumer: "applylin", senders: ["alerts@example.com"], days: 5, kind: "job-alert" }],
+      ]);
+      yield* Deferred.succeed(reply, [
+        { ...applicationReceived, kind: "job-alert", routedTo: ["applylin"] },
+      ]);
+      yield* Queue.take(intake.acks);
+      assert.deepStrictEqual(
+        (yield* store.listBoard()).cards.map((card) => [card.kind, card.routedTo]),
+        [["job-alert", ["applylin"]]],
       );
     }),
   ),

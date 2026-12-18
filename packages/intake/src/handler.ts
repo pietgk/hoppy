@@ -3,6 +3,7 @@ import {
   fetchFailureMessage,
   IntakeReadError,
   IntakeSourceType,
+  type SubscriptionQuery,
   type UnknownIntake,
   type UnknownWritebackTarget,
   type WritebackState,
@@ -37,6 +38,7 @@ export class IntakeHandler extends Context.Service<
   {
     readonly listNewIntakes: (request?: {
       readonly limit?: number | undefined;
+      readonly subscriptions?: ReadonlyArray<SubscriptionQuery> | undefined;
     }) => Effect.Effect<{ intakes: ReadonlyArray<CanonicalIntake> }, IntakeReadError>;
     readonly getIntake: (
       id: string,
@@ -150,7 +152,7 @@ export const IntakeHandlerLive = Layer.effect(
         const fields =
           source._tag === "Some"
             ? source.value.describe(row.payload)
-            : { kind: row.type, title: "", summary: "" };
+            : { kind: row.type, title: "", summary: "", routedTo: [] };
         return {
           id: row.id,
           dedupeKey: row.dedupe_key,
@@ -175,7 +177,7 @@ export const IntakeHandlerLive = Layer.effect(
           for (const row of yield* enabledSources({})) {
             const cursors = yield* cursorFor({ sourceId: row.id });
             const source = yield* sources.get(row.type);
-            yield* source.fetchNew(cursors[0]?.cursor ?? null);
+            yield* source.fetchNew(cursors[0]?.cursor ?? null, request.subscriptions ?? []);
           }
           yield* repo.canonicalizeQueue;
           return {

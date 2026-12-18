@@ -36,7 +36,7 @@ pnpm exec tsc -b && mkdir -p local
 node --no-warnings --env-file=.env packages/core/dist/main.js --data ./local
 ```
 
-`--env-file=.env` reads the local `.env` as data, never as shell code, and needs Node 20.6 or later. Hoppy's own settings are arguments after the program ([ADR 0015](docs/decisions/0015-hoppy-settings-as-arguments.md)): `--data <folder>` holds `core.db` and `intake.db`, and `--tick-dir`, `--duty-bot`, `--label-in` and `--label-handled` are described below. For each, an argument wins, then the older environment word (`HOPPY_CORE_DB_PATH`, `HOPPY_INTAKE_DB_PATH`, `HOPPY_TICK_DIR`, `HOPPY_DUTY_BOT`, `GMAIL_LABEL_IN`, `GMAIL_LABEL_HANDLED`), then the default. Core passes Hoppy intake the arguments it takes; the Gmail credentials and job-alert settings reach it through the inherited environment. An unknown or mistyped argument stops startup. With Infinitary the Gmail credentials are not in `.env` (see Infinitary integration), so a run like this one fetches no mail and records a missing-credentials fetch failure, unless the three credential variables are in its environment. `HOPPY_INTAKE_ENTRY` overrides the path to Hoppy intake's built `main.js`. A database setting left unset means an in-memory database that is gone on restart. Stop and start core with the same `--data` to keep the board: a restart redelivers any intake whose acknowledgement was lost and creates no duplicate card.
+`--env-file=.env` reads the local `.env` as data, never as shell code, and needs Node 20.6 or later. Hoppy's own settings are arguments after the program ([ADR 0015](docs/decisions/0015-hoppy-settings-as-arguments.md)): `--data <folder>` holds `core.db` and `intake.db`, and `--tick-dir`, `--duty-bot`, `--label-in` and `--label-handled` are described below. For each, an argument wins, then the older environment word (`HOPPY_CORE_DB_PATH`, `HOPPY_INTAKE_DB_PATH`, `HOPPY_TICK_DIR`, `HOPPY_DUTY_BOT`, `GMAIL_LABEL_IN`, `GMAIL_LABEL_HANDLED`), then the default. Core passes Hoppy intake the arguments it takes; the Gmail credentials reach it through the inherited environment, and the subscriptions it searches for come from core on each pull. An unknown or mistyped argument stops startup. With Infinitary the Gmail credentials are not in `.env` (see Infinitary integration), so a run like this one fetches no mail and records a missing-credentials fetch failure, unless the three credential variables are in its environment. `HOPPY_INTAKE_ENTRY` overrides the path to Hoppy intake's built `main.js`. A database setting left unset means an in-memory database that is gone on restart. Stop and start core with the same `--data` to keep the board: a restart redelivers any intake whose acknowledgement was lost and creates no duplicate card.
 
 ## Infinitary integration
 
@@ -63,7 +63,7 @@ Infinitary hands the values only to a program it starts, and only while it runs.
 
 When Hoppy core or Hoppy intake stops while starting, its last stderr line names the server and the reason, which Infinitary shows after "The program stopped before it answered". A database path in a folder that does not exist ends with `Hoppy core stopped: Failed to open database: unable to open database file`. Stdout carries only MCP messages.
 
-Infinitary runs a tool marked read-only without asking and asks before any other. `list_board`, `get_card` and `get_settings` are read-only; `move_card` is a change and asks. `list_board` also answers `intake`: `lastGoodFetchAt` and, while the latest fetch fails, `failure` with a `reason` (`credentials`, `access`, `rate-limit` or `persist`) and `since` ([ADR 0013](docs/decisions/0013-intake-health-in-core.md)). It holds no mail words and is forgotten on restart. The Hoppy panel shows it as a warning: the rail line reads "Hoppy: Can't read Gmail" in warn tone, the panel gets a Gmail row, and one stack card (`gmail-warning`) names the reason, since when and the fix, such as Edit command on the `hoppy` integration for the client secret or a new token from `pnpm gmail:auth`. A good fetch clears the line and closes the card.
+Infinitary runs a tool marked read-only without asking and asks before any other. `list_board`, `get_card`, `get_settings` and `list_subscriptions` are read-only; `move_card`, `subscribe` and `unsubscribe` are changes and ask. `list_board` also answers `intake`: `lastGoodFetchAt` and, while the latest fetch fails, `failure` with a `reason` (`credentials`, `access`, `rate-limit` or `persist`) and `since` ([ADR 0013](docs/decisions/0013-intake-health-in-core.md)). It holds no mail words and is forgotten on restart. The Hoppy panel shows it as a warning: the rail line reads "Hoppy: Can't read Gmail" in warn tone, the panel gets a Gmail row, and one stack card (`gmail-warning`) names the reason, since when and the fix, such as Edit command on the `hoppy` integration for the client secret or a new token from `pnpm gmail:auth`. A good fetch clears the line and closes the card.
 
 Infinitary stops the program after 5 idle minutes, and the next call starts it again on the same database files.
 
@@ -138,21 +138,29 @@ Moving a board card to Handled, from the UI or an MCP client through `move_card`
 
 Every step is a row in core's append-only `intake_event` log: `fetched` and `deduped` (actor `hoppy-intake`) and `received` when the item arrives, then `column_changed` and `writeback_due` when the card is moved to Handled, `writeback_requested`, and `writeback_labeled` or `writeback_failed` for each attempt. `writeback_queue` in `intake.db` holds `status`, `attempts`, `last_error` and `updated_at`, `writeback_attempt` keeps each attempt's outcome, and the queue allows one request per source, message and action. A failed attempt keeps the request pending and is tried again on core's 60-second timer, up to five attempts, after which it stays `failed`. A call to `process_writebacks` applies at most three requests, and one attempt that takes longer than eight seconds counts as failed. A card handled before this feature has no `writeback_due` event and is not labeled. See [ADR 0010](docs/decisions/0010-gmail-label-write-back.md).
 
+## Subscriptions
+
+A consumer of Hoppy's mail declares what it wants with `subscribe`, which creates or replaces its one subscription in `core.db` ([ADR 0016](docs/decisions/0016-subscriptions.md)):
+
+```text
+subscribe  consumer=applylin  senders=["alerts@example.com", "example.org"]  days=3  kind=job-alert  actor=applylin
+```
+
+`senders` are full addresses or domains and never a Gmail query; an entry that is neither is refused. `days` is 1 to 30 (default 3). `kind` defaults to `job-alert`. `list_subscriptions` reads them, `unsubscribe` removes one, and every change is logged in `subscription_log` with its actor and time. From the next pull on, mail from the senders arrives as New cards with `routedTo` naming the consumer; `list_board` with `routedTo` set lists only that consumer's cards. A message Hoppy already stored is not routed afterwards.
+
 ## Gmail intake source
 
 Hoppy intake fetches one Gmail label into `intake.db`. With Infinitary, the client id, client secret and refresh token go on the integration's line and Infinitary keeps them in its Secrets (see Infinitary integration). `pnpm gmail:auth` mints the refresh token. Do not commit tokens or mailbox contents.
 
-| Variable               | Role                                                                               |
-| ---------------------- | ---------------------------------------------------------------------------------- |
-| `GMAIL_CLIENT_ID`      | OAuth client id                                                                    |
-| `GMAIL_CLIENT_SECRET`  | OAuth client secret                                                                |
-| `GMAIL_REFRESH_TOKEN`  | Refresh token for the one Gmail account                                            |
-| `GMAIL_LABEL_IN`       | Older form of `--label-in`. Label to fetch. Default `Hoppy/In`                     |
-| `GMAIL_LABEL_HANDLED`  | Older form of `--label-handled`. Label write-back applies. Default `Hoppy/Handled` |
-| `HOPPY_JOB_ALERT_FROM` | Job-alert senders, comma or space separated: addresses or domains. Default none    |
-| `HOPPY_JOB_ALERT_DAYS` | Days back the alert search looks. Default 3, 1 to 30                               |
+| Variable              | Role                                                                               |
+| --------------------- | ---------------------------------------------------------------------------------- |
+| `GMAIL_CLIENT_ID`     | OAuth client id                                                                    |
+| `GMAIL_CLIENT_SECRET` | OAuth client secret                                                                |
+| `GMAIL_REFRESH_TOKEN` | Refresh token for the one Gmail account                                            |
+| `GMAIL_LABEL_IN`      | Older form of `--label-in`. Label to fetch. Default `Hoppy/In`                     |
+| `GMAIL_LABEL_HANDLED` | Older form of `--label-handled`. Label write-back applies. Default `Hoppy/Handled` |
 
-With `HOPPY_JOB_ALERT_FROM` set, each fetch also searches for mail from those senders since the date floor and stores it as kind `job-alert`, with or without the label ([ADR 0014](docs/decisions/0014-job-alerts-on-the-board.md)). Create the label in Gmail before the first fetch. Create a Desktop OAuth client in Google Cloud, enable the Gmail API, and add the test account under the OAuth audience. Keep the client id and client secret at hand for the sign-in and for the integration's line.
+For each subscription (see Subscriptions below), each fetch also searches for mail from its senders since the date floor and stores it routed to its consumer, with or without the label ([ADR 0014](docs/decisions/0014-job-alerts-on-the-board.md), [ADR 0016](docs/decisions/0016-subscriptions.md)). `HOPPY_JOB_ALERT_FROM` and `HOPPY_JOB_ALERT_DAYS` are no longer read. Create the label in Gmail before the first fetch. Create a Desktop OAuth client in Google Cloud, enable the Gmail API, and add the test account under the OAuth audience. Keep the client id and client secret at hand for the sign-in and for the integration's line.
 
 Run `pnpm gmail:auth` in a terminal. It takes `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET` from its environment, then from `.env`, and otherwise asks for them; the client secret is not shown as you type or paste it. It opens Google sign-in in the browser and asks for both `https://www.googleapis.com/auth/gmail.readonly` (fetch) and `https://www.googleapis.com/auth/gmail.modify` (label write-back). On a Mac it then copies `GMAIL_REFRESH_TOKEN=<token>` to the clipboard. Paste that word into the integration's line with Edit command, in place of the old `GMAIL_REFRESH_TOKEN` word. The script waits 90 seconds, then clears the clipboard if it still holds the token. It writes the token to no file and never prints the token or the client secret. Google issues a refresh token only when the consent screen is shown, so the script asks for consent every time. A token without the modify scope fetches, and its write-backs fail and show as `writeback_failed` events. An OAuth app in Google's Testing publishing status gets refresh tokens that stop working after seven days; run `pnpm gmail:auth` again when fetches fail with `invalid_grant`.
 

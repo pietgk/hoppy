@@ -58,6 +58,17 @@ export {
   settingFlags,
 } from "./settings.ts";
 export {
+  defaultSubscriptionDays,
+  defaultSubscriptionKind,
+  maxSubscriptionSenders,
+  parseSenders,
+  Subscription,
+  SubscriptionConsumer,
+  SubscriptionDays,
+  SubscriptionKind,
+  SubscriptionQuery,
+} from "./subscription.ts";
+export {
   canTransition,
   columnForStatus,
   InvalidStatusTransition,

@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { IntakeFailureReason, IntakeSourceType } from "./domain.ts";
+import { SubscriptionQuery } from "./subscription.ts";
 
 export const CanonicalIntake = Schema.Struct({
   id: Schema.String,
@@ -7,8 +8,10 @@ export const CanonicalIntake = Schema.Struct({
   sourceId: Schema.String,
   sourceType: IntakeSourceType,
   externalId: Schema.String,
-  /** `job-alert` for a job alert, otherwise the source type. */
+  /** The kind of the first matching subscription by consumer name, otherwise the source type. */
   kind: Schema.String,
+  /** The consumers whose subscriptions matched the mail, in name order. */
+  routedTo: Schema.Array(Schema.String),
   title: Schema.String,
   summary: Schema.String,
   firstSeenAt: Schema.String,
@@ -18,6 +21,8 @@ export type CanonicalIntake = typeof CanonicalIntake.Type;
 export const IntakeList = Schema.Struct({ intakes: Schema.Array(CanonicalIntake) });
 export const ListIntakesRequest = Schema.Struct({
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  /** The subscriptions this fetch searches for. Without any, only the label is fetched. */
+  subscriptions: Schema.optional(Schema.Array(SubscriptionQuery)),
 });
 export const GetIntakeRequest = Schema.Struct({ id: Schema.String });
 export const AckIntakesRequest = Schema.Struct({

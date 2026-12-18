@@ -65,7 +65,10 @@ it.live("the printed line starts Hoppy core from a folder outside the checkout",
       "get_card",
       "get_settings",
       "list_board",
+      "list_subscriptions",
       "move_card",
+      "subscribe",
+      "unsubscribe",
     ]);
     assert.ok(existsSync(join(databases, "core.db")), "core.db is in the printed folder");
   }),

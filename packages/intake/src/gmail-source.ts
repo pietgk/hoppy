@@ -1,3 +1,4 @@
+import type { SubscriptionQuery } from "@hoppy/shared";
 import { DateTime, Effect, Match, Schema } from "effect";
 import type { SqlError } from "effect/sql/SqlError";
 import type { RawIntake } from "./dedupe.ts";
@@ -52,7 +53,7 @@ export const describeFetchFailure = Match.type<FetchFailure>().pipe(
 const cursorKey = (cursor: string | null): string => (cursor === null ? "none" : cursor);
 
 /**
- * Fetches the in-label and, when job-alert senders are set, their recent mail, writes one `raw_intake` row per new message, and stores
+ * Fetches the in-label and, for each subscription, its senders' recent mail, writes one `raw_intake` row per new message, and stores
  * the Gmail history id in `fetch_cursor`. Does not write `canonical_intake`.
  */
 export const fetchGmailNew = (
@@ -60,26 +61,23 @@ export const fetchGmailNew = (
   repo: RawIntakeRepoShape,
   label: string,
   cursor: string | null,
-  jobAlerts: { readonly senders: ReadonlyArray<string>; readonly days: number } = {
-    senders: [],
-    days: 1,
-  },
+  subscriptions: ReadonlyArray<SubscriptionQuery> = [],
 ) =>
   Effect.gen(function* () {
     const normalized = cursor === null || cursor.trim() === "" ? null : cursor.trim();
-    const searching = jobAlerts.senders.length > 0;
+    const searching = subscriptions.length > 0;
     const knownIds = normalized === null && !searching ? [] : yield* repo.knownExternalIds;
     const now = yield* DateTime.now;
     const page = yield* gmail.fetchLabeled({
       label,
       cursor: normalized,
       knownIds,
-      alerts: searching
-        ? {
-            senders: jobAlerts.senders,
-            after: jobAlertFloor(DateTime.toDate(now), jobAlerts.days),
-          }
-        : null,
+      subscriptions: subscriptions.map((subscription) => ({
+        consumer: subscription.consumer,
+        kind: subscription.kind,
+        senders: subscription.senders,
+        after: jobAlertFloor(DateTime.toDate(now), subscription.days),
+      })),
     });
     if (page.cursor.trim() === "") {
       return yield* Effect.fail(new GmailAccessError({ message: gmailAccessMessages.unreadable }));

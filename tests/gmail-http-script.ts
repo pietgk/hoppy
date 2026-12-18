@@ -43,6 +43,8 @@ const jsonResponse = (
  * a sender Gmail's `from:` would also match but that is not the listed address, and
  * alertmessage3 an alert that also carries the Hoppy/In label, and alertmessage4 and 5 mail whose
  * display name holds the listed address: 4 carries the label, 5 is found only by search.
+ * jobsmessage1 comes from a second subscribed sender, and strangermessage1 from a sender no
+ * subscription names.
  */
 const alertMessages: Record<string, { from: string; labelIds: Array<string> }> = {
   alertmessage1: { from: "Example Alerts <alerts@example.com>", labelIds: ["INBOX"] },
@@ -54,6 +56,19 @@ const alertMessages: Record<string, { from: string; labelIds: Array<string> }> =
     labelIds: ["INBOX", "Label_1"],
   },
   alertmessage5: { from: '"<alerts@example.com>" <other@example.net>', labelIds: ["INBOX"] },
+  jobsmessage1: { from: "Example Jobs <jobs@example.org>", labelIds: ["INBOX"] },
+  strangermessage1: { from: "stranger@example.net", labelIds: ["INBOX"] },
+};
+
+/**
+ * What Gmail's `from:(a OR b)` returns: any mail whose From header holds a term, which is
+ * looser than the address, so display names and longer addresses match too.
+ */
+const searchResult = (query: string): Array<string> => {
+  const terms = /from:\(([^)]*)\)/.exec(query)?.[1]?.split(" OR ") ?? [];
+  return Object.entries(alertMessages)
+    .filter(([, mail]) => terms.some((term) => mail.from.toLowerCase().includes(term)))
+    .map(([id]) => id);
 };
 
 const messageResponse = (id: string) => {
@@ -68,6 +83,8 @@ const messageResponse = (id: string) => {
     alertmessage3: "Roles you saved at Example Co",
     alertmessage4: "Labelled mail with a spoofed name",
     alertmessage5: "Unlabelled mail with a spoofed name",
+    jobsmessage1: "New postings at Example Org",
+    strangermessage1: "Unrelated newsletter",
   };
   const labelId = id === "examplemessage4" ? "Label_4" : "Label_1";
   return {
@@ -257,7 +274,7 @@ export const scriptedGmail = (
         }
         if (script === "alerts" || script === "alerts-search-refused") {
           const found = url.searchParams.has("q")
-            ? ["alertmessage1", "alertmessage2", "alertmessage3", "alertmessage5"]
+            ? searchResult(url.searchParams.get("q") ?? "")
             : ["examplemessage1", "alertmessage3", "alertmessage4"];
           return Effect.succeed(
             jsonResponse(request, 200, {

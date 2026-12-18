@@ -4,6 +4,7 @@ const card = (id: string, columnId: string, title: string, updatedAt: string): B
   id,
   intakeItemId: null,
   kind: "card",
+  routedTo: [],
   columnId,
   rank: "a",
   title,

@@ -60,7 +60,7 @@ export default function Panel({ store, integrations, cards, rail }: PanelProps) 
     } else {
       void cards.close(GMAIL_CARD);
     }
-    // One stack card per New item that is not a job alert, raised once; closed when it leaves New.
+    // One stack card per New item routed to no consumer, raised once; closed when it leaves New.
     const toRaise = newItemsToRaise(board);
     const current = new Set(toRaise.map((c) => c.id));
     for (const item of toRaise) {

@@ -4,8 +4,8 @@
   "integrations": [
     {
       "integration": "hoppy",
-      "actions": ["list_board", "get_card", "move_card", "get_settings"],
-      "why": "Reads Hoppy's board once a minute, moves a card between New, Needs-you and Handled when you press its button, and reads Hoppy's settings (never a Gmail key's value) for the Settings card."
+      "actions": ["list_board", "get_card", "move_card", "get_settings", "list_subscriptions"],
+      "why": "Reads Hoppy's board once a minute, moves a card between New, Needs-you and Handled when you press its button, and reads Hoppy's settings (never a Gmail key's value) and its subscriptions for the Settings card."
     }
   ],
   "cards": {

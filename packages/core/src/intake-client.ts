@@ -8,6 +8,7 @@ import {
   Launch,
   ProcessWritebacksResult,
   RequestWritebackResult,
+  type SubscriptionQuery,
   type WritebackState,
 } from "@hoppy/shared";
 import {
@@ -48,8 +49,10 @@ export const NewIntake = Schema.Struct({
   sourceType: Schema.String,
   /** The id the source gives the item; for Gmail, the message id. */
   externalId: Schema.String,
-  /** `job-alert` for a job alert, otherwise the source type. */
+  /** The kind of the first matching subscription (by consumer name), otherwise the source type. */
   kind: Schema.String,
+  /** The consumers whose subscriptions matched the mail, in name order. */
+  routedTo: Schema.Array(Schema.String),
   firstSeenAt: Schema.String,
   title: Schema.String,
   summary: Schema.String,
@@ -68,8 +71,13 @@ const IntakeOrigin = Schema.Struct({ sourceId: Schema.String, externalId: Schema
 export class IntakeClient extends Context.Service<
   IntakeClient,
   {
-    /** Undelivered canonical intakes, oldest first, with display fields filled in. */
-    readonly listNew: () => Effect.Effect<ReadonlyArray<NewIntake>, IntakeClientError>;
+    /**
+     * Undelivered canonical intakes, oldest first, with display fields filled in. Hoppy intake
+     * searches once for each subscription given, besides the label.
+     */
+    readonly listNew: (
+      subscriptions: ReadonlyArray<SubscriptionQuery>,
+    ) => Effect.Effect<ReadonlyArray<NewIntake>, IntakeClientError>;
     readonly ack: (ids: ReadonlyArray<string>) => Effect.Effect<void, IntakeClientError>;
     /** Asks Hoppy intake to mark the origin of one canonical intake handled. Repeats are safe. */
     readonly requestMarkHandled: (intakeRef: string) => Effect.Effect<string, IntakeClientError>;
@@ -218,16 +226,17 @@ export const IntakeClientLive = Layer.effect(
         return found;
       });
 
-    const listNew = call((mcp) =>
-      Effect.gen(function* () {
-        const listed = yield* mcp.callTool({
-          tool: yield* tool(mcp, "list_new_intakes"),
-          schema: IntakeList,
-          arguments: { limit: pullLimit },
-        });
-        return listed.intakes;
-      }),
-    );
+    const listNew = (subscriptions: ReadonlyArray<SubscriptionQuery>) =>
+      call((mcp) =>
+        Effect.gen(function* () {
+          const listed = yield* mcp.callTool({
+            tool: yield* tool(mcp, "list_new_intakes"),
+            schema: IntakeList,
+            arguments: { limit: pullLimit, subscriptions: [...subscriptions] },
+          });
+          return listed.intakes;
+        }),
+      );
 
     const ack = (ids: ReadonlyArray<string>) =>
       call((mcp) =>
@@ -271,6 +280,6 @@ export const IntakeClientLive = Layer.effect(
 
     yield* Effect.addFinalizer(() => disconnect(undefined));
 
-    return { listNew: () => listNew, ack, requestMarkHandled, processWritebacks };
+    return { listNew, ack, requestMarkHandled, processWritebacks };
   }),
 );
